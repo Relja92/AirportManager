@@ -21,3 +21,8 @@
 Thumbs.db
 __pycache__/
 *.pyc
+
+# AI Factory
+.factory/worktrees/
+.factory/runs/
+.factory/context/
