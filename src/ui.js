@@ -13,6 +13,7 @@ import { matchesSearch, airportMatches, routeMatches, planeMatches, searchNetwor
 import { RESULT_DAYS, changeOutcome } from './changeResults.js';
 import { icon } from './icons.js';
 import { pwa } from './pwa.js';
+import { createTheme } from './theme.js';
 import { SPECIALIZATIONS, SPECIALIZATION_DAYS, specializationOf } from './specializations.js';
 import { CLIENTS, clientOf, SERVICES, serviceOf, LEASE_TERMS, leaseDaysLeft } from './commercial.js';
 import { rivalHubIds, rivalStrategy, marketOverlap, canTakeOver } from './rivals.js';
@@ -185,6 +186,7 @@ export function createUI(map, view) {
   try { const d = localStorage.getItem(DIFF_KEY); if (DIFFICULTY[d]) diff = d; } catch { /* ignore */ }
   let weeklyOff = false;
   try { weeklyOff = localStorage.getItem(WEEKLY_KEY) === '1'; } catch { /* ignore */ }
+  const theme = createTheme();
   let guideFinished = null;
   let tutorialBrowse = false;
   const board = [];
@@ -1440,6 +1442,9 @@ export function createUI(map, view) {
     return `<div class="section-label">App</div><button class="btn ghost wide" data-act="pwa-open">${pwa.getState().updateReady ? 'App update available' : pwa.getState().installed ? 'App & offline play' : 'Install Airport Manager'}</button><div class="section-label">Help</div>
       <div class="btn-row"><button class="btn ghost" data-act="help">How to play</button>
         <button class="btn ghost" data-act="guide-library">Tutorials & lessons</button></div>
+      <div class="section-label">Appearance</div>
+      <div class="theme-choice" role="group" aria-label="Theme">${[['system', 'System'], ['light', 'Light'], ['dark', 'Dark']].map(([id, label]) => `<button class="btn ghost small ${theme.choice === id ? 'on' : ''}" data-act="theme" data-arg="${id}" aria-pressed="${theme.choice === id}">${label}</button>`).join('')}</div>
+      <div class="note">System follows your device’s light or dark setting.</div>
       <div class="section-label">Sound</div>
       <button class="btn ghost wide" data-act="mute">${audio.muted ? 'Turn sound on' : 'Turn sound off'}</button>
       <div class="section-label">Share</div>
@@ -2955,6 +2960,7 @@ export function createUI(map, view) {
     'compact-speed': (arg) => { resumeSpeed = +arg; if (game.state.speed) game.setSpeed(resumeSpeed); },
     zoom: (arg) => (arg === 'fit' ? map.fit() : map.zoomBy(arg === 'in' ? 1.6 : 1 / 1.6)),
     mute: () => { audio.toggle(); },
+    theme: (arg) => { theme.set(arg); },
     'map-mode': () => { map.setMode(map.getMode() === 'globe' ? 'flat' : 'globe'); mobileTools = false; },
     share: () => share(),
     mode: (arg) => {

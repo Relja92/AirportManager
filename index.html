@@ -8,6 +8,15 @@
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-title" content="Airport Manager" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <script>
+      // Apply the saved theme before first paint (see src/theme.js) so light mode doesn't flash dark.
+      (function () {
+        var c = null; try { c = localStorage.getItem('airport-manager-theme'); } catch (e) {}
+        var t = c === 'light' || c === 'dark' ? c : (window.matchMedia && matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark');
+        document.documentElement.dataset.theme = t; document.documentElement.style.colorScheme = t;
+        if (t === 'light') document.querySelector('meta[name="theme-color"]').setAttribute('content', '#eef2f6');
+      })();
+    </script>
     <title>Airport Manager</title>
     <link rel="icon" href="/favicon.ico" sizes="any" />
     <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png" />
