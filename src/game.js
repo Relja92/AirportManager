@@ -69,6 +69,11 @@ export function seasonFactor(dest, day) {
 }
 
 const todayStr = () => new Date().toISOString().slice(0, 10);
+// Uses the player's local date, so an export just after midnight is named for the right day.
+export function saveFileName(date = new Date()) {
+  const p = (n) => String(n).padStart(2, '0');
+  return `airport-manager-save-${date.getFullYear()}-${p(date.getMonth() + 1)}-${p(date.getDate())}.json`;
+}
 function hash(str) {
   let h = 2166136261;
   for (let i = 0; i < str.length; i++) h = Math.imul(h ^ str.charCodeAt(i), 16777619);
@@ -169,6 +174,15 @@ export const game = {
     try {
       let s = JSON.parse(localStorage.getItem(SAVE_KEY));
       if (!s) s = this.migrate(JSON.parse(localStorage.getItem(OLD_SAVE_KEY)));
+      return this.hydrate(s);
+    } catch {
+      return false;
+    }
+  },
+
+  // Fill in defaults and run every migration on a parsed v2 state, then make it the current game.
+  hydrate(s) {
+    try {
       if (!s || s.v !== 2 || !s.hubs?.length || !s.hubs.every((h) => AIRPORT_BY_ID[h.id])) return false;
       s.routes = s.routes.filter((r) => AIRPORT_BY_ID[r.dest] && s.hubs.some((h) => h.id === r.hub));
       s.planes = s.planes.filter((p) => AIRCRAFT[p.type]);
@@ -213,6 +227,56 @@ export const game = {
     s.rivals = createRivals(s, () => this.rand());
     scheduleEvents(s, () => this.rand(), this);
     return s;
+  },
+
+  // ---------- save files ----------
+  exportSave(date = new Date()) {
+    if (!this.state) return null;
+    this.save();
+    return { filename: saveFileName(date), text: JSON.stringify(this.state, null, 2) };
+  },
+
+  // Checks a save file's text without touching the current game.
+  checkSave(text) {
+    let raw;
+    try { raw = JSON.parse(text); } catch { return { ok: false, error: 'This file isn’t valid JSON, so it can’t be a save.' }; }
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw) || (raw.v !== 1 && raw.v !== 2)) {
+      return { ok: false, error: 'This file isn’t an Airport Manager save.' };
+    }
+    const damaged = { ok: false, error: 'This save is damaged or from an unsupported version.' };
+    if (!Array.isArray(raw.routes) || !Array.isArray(raw.planes) || !Number.isFinite(raw.money)) return damaged;
+    let home;
+    if (raw.v === 2) {
+      if (!Array.isArray(raw.hubs) || !raw.hubs.length || !raw.hubs.every((h) => h && AIRPORT_BY_ID[h.id])) return damaged;
+      home = raw.hubs[0].id;
+    } else {
+      if (!AIRPORT_BY_ID[raw.home]) return damaged;
+      home = raw.home;
+    }
+    const company = typeof raw.company?.name === 'string' && raw.company.name ? raw.company.name : `${AIRPORT_BY_ID[home].city} Air`;
+    return { ok: true, version: raw.v, summary: { company, money: raw.money, day: Number.isFinite(raw.day) ? raw.day : 0, routes: raw.routes.length, planes: raw.planes.length } };
+  },
+
+  // Replaces the current game with a save file. On any failure the current game is left exactly as it was.
+  importSave(text) {
+    const check = this.checkSave(text);
+    if (!check.ok) return check;
+    const prev = this.state;
+    let ok = false;
+    try {
+      const raw = JSON.parse(text);
+      const s = raw.v === 1 ? this.migrate(raw) : raw;
+      ok = this.hydrate(s);
+    } catch { ok = false; }
+    if (!ok) {
+      this.state = prev; this._rev++;
+      return { ok: false, error: 'This save could not be loaded. Your current game hasn’t changed.' };
+    }
+    this.state.savedAt = Date.now(); // no offline catch-up for the time the file spent on disk
+    this._cache.clear();
+    this.save();
+    this.emit('change');
+    return { ok: true, summary: check.summary };
   },
 
   save() {

@@ -1462,6 +1462,9 @@ export function createUI(map, view) {
       <div class="section-label">Map imagery</div>
       <div class="item"><div class="sub">Earth terrain: NASA Blue Marble Next Generation, August 2004, with shaded land and ocean relief. Higher-resolution satellite detail loads as you zoom in.</div><a class="btn ghost wide" href="https://science.nasa.gov/earth/earth-observatory/blue-marble-next-generation/base-topography-bathymetry/" target="_blank" rel="noopener noreferrer" style="margin-top:8px">Terrain imagery source ↗</a></div>
       <div class="item"><div class="sub">Night lights: NASA Earth Observatory / NASA Goddard, Black Marble 2016, from Suomi NPP VIIRS observations. A satellite composite, colored to match the game; the day/night fade follows the game clock.</div><a class="btn ghost wide" href="https://science.nasa.gov/earth/earth-observatory/earth-at-night/maps/" target="_blank" rel="noopener noreferrer" style="margin-top:8px">Satellite imagery source ↗</a></div>
+      <div class="section-label">Save file</div>
+      <div class="item"><div class="sub">Your game is saved in this browser. Export a copy to back it up or move it to another device.</div>
+        <div class="btn-row" style="margin-top:8px"><button class="btn ghost" data-act="save-export">Export save</button><button class="btn ghost" data-act="save-import">Import save</button></div></div>
       <div class="section-label">Game</div>
       <div class="item">${kv(term('Difficulty', 'difficulty'), difficultyOf(game.state).name)}<div class="note">Chosen when the game was started. Start over to change it.</div></div>
       <button class="btn danger wide" data-act="new-game">Start over</button>`;
@@ -2046,7 +2049,8 @@ export function createUI(map, view) {
       <div class="section-label" style="margin-top:12px">Difficulty</div>
       <div class="seg wide">${Object.entries(DIFFICULTY).map(([id, d]) => `<button class="${diff === id ? 'on' : ''}" data-act="diff" data-arg="${id}">${d.name}</button>`).join('')}</div>
       <div class="note" style="margin-bottom:12px">${DIFFICULTY[diff].desc} Scenarios with their own budget keep it, and the daily challenge is always played on normal.</div>
-      <div class="section-label">Choose how to start</div>${list}`;
+      <div class="section-label">Choose how to start</div>${list}
+      <button class="btn ghost wide" style="margin-top:12px" data-act="save-import">Import a save file</button>`;
   }
 
   const responseDate = (minute) => `${fmtDate(Math.floor(minute / 1440))} · ${String(Math.floor(minute % 1440 / 60)).padStart(2, '0')}:${String(Math.floor(minute % 60)).padStart(2, '0')}`;
@@ -2627,6 +2631,60 @@ export function createUI(map, view) {
   }
   const pair = (arg) => arg.split(':');
 
+  // ---------- save files ----------
+  let pendingImport = null; // text of a checked save, waiting for the player to confirm
+  let saveInput = null;
+  function exportSave() {
+    const out = game.exportSave();
+    if (!out) return;
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(new Blob([out.text], { type: 'application/json' }));
+    link.download = out.filename;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 2000);
+    toast({ text: `Save exported as ${out.filename}`, kind: 'good' });
+  }
+  function saveErrorModal(error) {
+    showModal(`<div class="eyebrow">Import save</div><h2>This file can’t be imported</h2><p role="alert">${esc(error)}</p><p class="note">Nothing was changed.</p><div class="btn-row"><button class="btn" data-act="close-modal">OK</button></div>`);
+  }
+  function applyImport(text) {
+    pendingImport = null;
+    closeModal(); // before the swap, so the old game's paused speed isn't copied onto the imported one
+    const res = game.importSave(text);
+    if (!res.ok) { saveErrorModal(res.error); render(); return; }
+    companyPane = 'profile'; historyFilter = 'all'; historyLimit = 25;
+    backStack.length = 0; routeQuery = ''; fleetQuery = ''; finderQuery = ''; finderMarket = 'all'; finderKind = 'passenger'; networkQuery = '';
+    pendingMode = null; tab = 'routes'; page = null; pick = null; addFor = null; opsOpen = false; contractReview = null; board.length = 0; profitView = false; map.setProfitView(false); coverView = false; map.setCoverView(false); overShown = false; guideFinished = null;
+    mobileTab = 'map'; mobilePreview = null; mobileTools = false; mobileFleetHub = 'all'; mobileGuideExpanded = false;
+    select(null);
+    map.fit();
+    toast({ text: `Save imported: ${res.summary.company}`, kind: 'good' });
+    render();
+  }
+  async function readSaveFile(file) {
+    let text;
+    try { text = await file.text(); } catch { saveErrorModal('The file could not be read.'); render(); return; }
+    const check = game.checkSave(text);
+    if (!check.ok) { saveErrorModal(check.error); render(); return; }
+    if (!game.state) { applyImport(text); return; }
+    pendingImport = text;
+    const sum = check.summary;
+    showModal(`<div class="eyebrow">Import save</div><h2>Replace your current game?</h2><p>Your current airline, <strong>${esc(game.state.company?.name || '')}</strong>, will be replaced by this save. Export it first if you want to keep it.</p>
+      ${kv('Airline', esc(sum.company))}${kv('Cash', fmtMoney(sum.money), 'mono')}${kv('Day', String(sum.day + 1), 'mono')}${kv('Routes', String(sum.routes), 'mono')}${kv('Aircraft', String(sum.planes), 'mono')}
+      ${check.version === 1 ? '<p class="note">This save is from an older version of the game and will be updated as it loads.</p>' : ''}
+      <div class="btn-row"><button class="btn ghost" data-act="close-modal">Cancel</button><button class="btn danger" data-act="save-import-confirm">Replace game</button></div>`);
+    render();
+  }
+  function pickSaveFile() {
+    if (!saveInput) {
+      saveInput = document.createElement('input');
+      saveInput.type = 'file'; saveInput.accept = '.json,application/json'; saveInput.hidden = true;
+      saveInput.addEventListener('change', () => { const f = saveInput.files?.[0]; saveInput.value = ''; if (f) void readSaveFile(f); });
+      document.body.append(saveInput);
+    }
+    saveInput.click();
+  }
+
   const actions = {
     'pwa-open': () => appModal(),
     'pwa-install': () => { void pwa.install(); },
@@ -2963,6 +3021,9 @@ export function createUI(map, view) {
     theme: (arg) => { theme.set(arg); },
     'map-mode': () => { map.setMode(map.getMode() === 'globe' ? 'flat' : 'globe'); mobileTools = false; },
     share: () => share(),
+    'save-export': () => exportSave(),
+    'save-import': () => pickSaveFile(),
+    'save-import-confirm': () => { if (pendingImport) applyImport(pendingImport); },
     mode: (arg) => {
       const sc = SCENARIOS.find((x) => x.id === arg);
       const home = arg === 'daily' ? game.dailyHome().id : sc.home;
