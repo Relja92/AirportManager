@@ -32,6 +32,8 @@ export const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', '
 const DAY = 1440;
 const SAVE_KEY = 'airport-manager-save-v2';
 const OLD_SAVE_KEY = 'airport-manager-save-v1';
+// A save that could not be opened is copied here so a new game can't overwrite it.
+export const BACKUP_KEY = 'airport-manager-save-backup';
 const MEDAL_KEY = 'airport-manager-medals';
 const INTEREST = 0.004; // per day
 const BANKRUPT_DAYS = 5;
@@ -74,6 +76,9 @@ export function saveFileName(date = new Date()) {
   const p = (n) => String(n).padStart(2, '0');
   return `airport-manager-save-${date.getFullYear()}-${p(date.getMonth() + 1)}-${p(date.getDate())}.json`;
 }
+export function backupFileName(date = new Date()) {
+  return saveFileName(date).replace('airport-manager-save-', 'airport-manager-save-backup-');
+}
 function hash(str) {
   let h = 2166136261;
   for (let i = 0; i < str.length; i++) h = Math.imul(h ^ str.charCodeAt(i), 16777619);
@@ -113,6 +118,8 @@ export const game = {
   ...worldActions,
   state: null,
   silent: false, // true while fast-forwarding offline time
+  saveFailed: false, // true while the latest save() could not write to storage
+  unreadableSave: null, // raw text of a stored save that load() could not open, kept in memory in case the backup write fails too
   _rev: 0,
   _cache: new Map(),
   _cacheKey: '',
@@ -171,13 +178,43 @@ export const game = {
   },
 
   load() {
+    let raw, key = SAVE_KEY;
     try {
-      let s = JSON.parse(localStorage.getItem(SAVE_KEY));
-      if (!s) s = this.migrate(JSON.parse(localStorage.getItem(OLD_SAVE_KEY)));
-      return this.hydrate(s);
+      raw = localStorage.getItem(SAVE_KEY);
+      if (raw == null) { key = OLD_SAVE_KEY; raw = localStorage.getItem(OLD_SAVE_KEY); }
     } catch {
       return false;
     }
+    if (raw == null) return false;
+    let ok = false;
+    try {
+      const parsed = JSON.parse(raw);
+      ok = this.hydrate(key === SAVE_KEY ? parsed : this.migrate(parsed));
+    } catch { ok = false; }
+    if (ok) return true;
+    // hydrate() and migrate() may already have swapped in the broken state.
+    this.state = null; this._rev++;
+    this.keepUnreadableSave(raw);
+    return false;
+  },
+
+  // Copy a save that would not open to its own key before anything (like a new game) can overwrite it.
+  keepUnreadableSave(raw) {
+    this.unreadableSave = raw;
+    try { if (localStorage.getItem(BACKUP_KEY) !== raw) localStorage.setItem(BACKUP_KEY, raw); } catch { /* the in-memory copy still allows a download */ }
+  },
+
+  // The raw backup of a save that could not be opened, ready to download, or null if there is none.
+  saveBackup(date = new Date()) {
+    let text = null;
+    try { text = localStorage.getItem(BACKUP_KEY); } catch { /* fall back to memory */ }
+    text ??= this.unreadableSave;
+    return text == null ? null : { filename: backupFileName(date), text };
+  },
+
+  deleteSaveBackup() {
+    this.unreadableSave = null;
+    try { localStorage.removeItem(BACKUP_KEY); } catch { /* ignore */ }
   },
 
   // Fill in defaults and run every migration on a parsed v2 state, then make it the current game.
@@ -282,7 +319,17 @@ export const game = {
   save() {
     if (!this.state) return true;
     this.state.savedAt = Date.now();
-    try { localStorage.setItem(SAVE_KEY, JSON.stringify(this.state)); return true; } catch { return false; }
+    let ok;
+    try { localStorage.setItem(SAVE_KEY, JSON.stringify(this.state)); ok = true; } catch { ok = false; }
+    this.setSaveFailed(!ok);
+    return ok;
+  },
+
+  // Announce only when saving starts or stops failing, not on every attempt.
+  setSaveFailed(failed) {
+    if (this.saveFailed === failed) return;
+    this.saveFailed = failed;
+    this.emit('save-status', { failed });
   },
 
   reset() {
