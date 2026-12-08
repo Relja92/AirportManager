@@ -53,7 +53,7 @@ test('traffic milestones cross thresholds once and remain after news rolls over'
  for(let i=0;i<80;i++)game.emit('toast',{text:'Routine event '+i});assert.equal(s.log.length,60);assert.equal(events('first-flight').length,1);
 });
 test('records retain fleet and route peaks after sales and route closures',()=>{
- const a=aircraft(),b=aircraft('ZRH');game.syncCompany();assert.equal(s.company.records.fleet,2);
+ aircraft();const b=aircraft('ZRH');game.syncCompany();assert.equal(s.company.records.fleet,2);
  game.sellPlane(b.p.id);game.closeRoute(b.r.id);assert.equal(s.company.records.fleet,2);assert.equal(s.company.records.routes,2);assert.equal(s.planes.length,1);
 });
 test('busiest day counts actual landed passengers and records the closing day',()=>{

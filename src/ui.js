@@ -9,10 +9,11 @@ import { audio } from './audio.js';
 import { ROUTE_FILTERS, routeStatus } from './routeStatus.js';
 import { FLEET_FILTERS, fleetMatches, aircraftPlan, applyAircraftPlan, fleetBatchPlan, applyFleetBatch } from './aircraftManagement.js';
 import { ATTENTION_GROUPS, operationsAttention, contractDueSoon, resolveAlertTarget, alertTargetLabel } from './operationsAttention.js';
-import { matchesSearch, airportMatches, routeMatches, planeMatches, searchNetwork } from './search.js';
+import { airportMatches, routeMatches, planeMatches, searchNetwork } from './search.js';
 import { RESULT_DAYS, changeOutcome } from './changeResults.js';
 import { icon } from './icons.js';
 import { pwa } from './pwa.js';
+import { createTheme } from './theme.js';
 import { SPECIALIZATIONS, SPECIALIZATION_DAYS, specializationOf } from './specializations.js';
 import { CLIENTS, clientOf, SERVICES, serviceOf, LEASE_TERMS, leaseDaysLeft } from './commercial.js';
 import { rivalHubIds, rivalStrategy, marketOverlap, canTakeOver } from './rivals.js';
@@ -185,6 +186,7 @@ export function createUI(map, view) {
   try { const d = localStorage.getItem(DIFF_KEY); if (DIFFICULTY[d]) diff = d; } catch { /* ignore */ }
   let weeklyOff = false;
   try { weeklyOff = localStorage.getItem(WEEKLY_KEY) === '1'; } catch { /* ignore */ }
+  const theme = createTheme();
   let guideFinished = null;
   let tutorialBrowse = false;
   const board = [];
@@ -903,7 +905,6 @@ export function createUI(map, view) {
     const scoped = s.planes.filter((p) => opsHub === 'all' || p.hub === opsHub);
     const shown = scoped.filter(planeShown);
     const rows = [...shown].sort(by).map((p) => {
-      const t = AIRCRAFT[p.type];
       const r = game.route(p.routeId);
       const risk = game.breakdownRisk(p);
       const flags = fleetFlags(p);
@@ -928,7 +929,7 @@ export function createUI(map, view) {
 
   // Live departures board under the airport close-up.
   function viewLegend(id) {
-    const s = game.state, h = game.hub(id);
+    const h = game.hub(id);
     const planes = game.planesAt(id);
     const hm = (m) => `${Math.floor(m / 60)}h ${String(Math.floor(m % 60)).padStart(2, '0')}m`;
     const rows = planes.map((p) => {
@@ -1440,6 +1441,9 @@ export function createUI(map, view) {
     return `<div class="section-label">App</div><button class="btn ghost wide" data-act="pwa-open">${pwa.getState().updateReady ? 'App update available' : pwa.getState().installed ? 'App & offline play' : 'Install Airport Manager'}</button><div class="section-label">Help</div>
       <div class="btn-row"><button class="btn ghost" data-act="help">How to play</button>
         <button class="btn ghost" data-act="guide-library">Tutorials & lessons</button></div>
+      <div class="section-label">Appearance</div>
+      <div class="theme-choice" role="group" aria-label="Theme">${[['system', 'System'], ['light', 'Light'], ['dark', 'Dark']].map(([id, label]) => `<button class="btn ghost small ${theme.choice === id ? 'on' : ''}" data-act="theme" data-arg="${id}" aria-pressed="${theme.choice === id}">${label}</button>`).join('')}</div>
+      <div class="note">System follows your device’s light or dark setting.</div>
       <div class="section-label">Sound</div>
       <button class="btn ghost wide" data-act="mute">${audio.muted ? 'Turn sound on' : 'Turn sound off'}</button>
       <div class="section-label">Share</div>
@@ -1457,6 +1461,9 @@ export function createUI(map, view) {
       <div class="section-label">Map imagery</div>
       <div class="item"><div class="sub">Earth terrain: NASA Blue Marble Next Generation, August 2004, with shaded land and ocean relief. Higher-resolution satellite detail loads as you zoom in.</div><a class="btn ghost wide" href="https://science.nasa.gov/earth/earth-observatory/blue-marble-next-generation/base-topography-bathymetry/" target="_blank" rel="noopener noreferrer" style="margin-top:8px">Terrain imagery source ↗</a></div>
       <div class="item"><div class="sub">Night lights: NASA Earth Observatory / NASA Goddard, Black Marble 2016, from Suomi NPP VIIRS observations. A satellite composite, colored to match the game; the day/night fade follows the game clock.</div><a class="btn ghost wide" href="https://science.nasa.gov/earth/earth-observatory/earth-at-night/maps/" target="_blank" rel="noopener noreferrer" style="margin-top:8px">Satellite imagery source ↗</a></div>
+      <div class="section-label">Save file</div>
+      <div class="item"><div class="sub">Your game is saved in this browser. Export a copy to back it up or move it to another device.</div>
+        <div class="btn-row" style="margin-top:8px"><button class="btn ghost" data-act="save-export">Export save</button><button class="btn ghost" data-act="save-import">Import save</button></div></div>
       <div class="section-label">Game</div>
       <div class="item">${kv(term('Difficulty', 'difficulty'), difficultyOf(game.state).name)}<div class="note">Chosen when the game was started. Start over to change it.</div></div>
       <button class="btn danger wide" data-act="new-game">Start over</button>`;
@@ -1627,7 +1634,7 @@ export function createUI(map, view) {
       <div class="tut-actions">${t.go ? `<button class="btn ghost small" data-act="tip-go" data-arg="${t.id}">Show me</button>` : '<span></span>'}
         <button class="btn small" data-act="tip-ok" data-arg="${t.id}">Got it</button></div>`;
   }
-  function coachText(s) {
+  function coachText() {
     const hub = game.activeHub;
     const routes = game.routesAt(hub.id), planes = game.planesAt(hub.id);
     if (!routes.length) return `Click an airport near ${hub.id} on the map to open a route.`;
@@ -1823,12 +1830,11 @@ export function createUI(map, view) {
   }
 
   function routeCard(a, route, tier) {
-    const s = game.state;
     const f = game.routeFactors(route);
     const planes = game.planesOn(route.id);
     const y = route.yesterday;
     const profit = game.routeProfit(route);
-    const cargoOnly = game.cargoOnly(route), freight = game.freightStatus(route);
+    const cargoOnly = game.cargoOnly(route);
     const load = cargoOnly ? y?.freight?.capacity ? Math.round(y.freight.delivered/y.freight.capacity*100) : null : y?.seats ? Math.round(y.pax/y.seats*100) : null;
     const metric = (label, value, cls = '') => `<div><span>${label}</span><b class="${cls}">${value}</b></div>`;
     const shut = game.closed(route.dest) || game.closed(route.hub);
@@ -2041,7 +2047,8 @@ export function createUI(map, view) {
       <div class="section-label" style="margin-top:12px">Difficulty</div>
       <div class="seg wide">${Object.entries(DIFFICULTY).map(([id, d]) => `<button class="${diff === id ? 'on' : ''}" data-act="diff" data-arg="${id}">${d.name}</button>`).join('')}</div>
       <div class="note" style="margin-bottom:12px">${DIFFICULTY[diff].desc} Scenarios with their own budget keep it, and the daily challenge is always played on normal.</div>
-      <div class="section-label">Choose how to start</div>${list}`;
+      <div class="section-label">Choose how to start</div>${list}
+      <button class="btn ghost wide" style="margin-top:12px" data-act="save-import">Import a save file</button>`;
   }
 
   const responseDate = (minute) => `${fmtDate(Math.floor(minute / 1440))} · ${String(Math.floor(minute % 1440 / 60)).padStart(2, '0')}:${String(Math.floor(minute % 60)).padStart(2, '0')}`;
@@ -2545,7 +2552,7 @@ export function createUI(map, view) {
       setHTML($('#page-body'), (page === 'market' ? marketTab : TAB_HTML[page])(s));
     }
     const tip = currentTip(s);
-    const coach = currentLesson(s) ? '' : tip ? tipHTML(tip) : esc(coachText(s));
+    const coach = currentLesson(s) ? '' : tip ? tipHTML(tip) : esc(coachText());
     // Don't rebuild the panel under an open dropdown.
     if (document.activeElement?.tagName !== 'SELECT') {
       const mobile = mobileMedia.matches;
@@ -2621,6 +2628,60 @@ export function createUI(map, view) {
     if (tutorial) $('#guide .guide-toggle')?.focus({preventScroll:true});
   }
   const pair = (arg) => arg.split(':');
+
+  // ---------- save files ----------
+  let pendingImport = null; // text of a checked save, waiting for the player to confirm
+  let saveInput = null;
+  function exportSave() {
+    const out = game.exportSave();
+    if (!out) return;
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(new Blob([out.text], { type: 'application/json' }));
+    link.download = out.filename;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 2000);
+    toast({ text: `Save exported as ${out.filename}`, kind: 'good' });
+  }
+  function saveErrorModal(error) {
+    showModal(`<div class="eyebrow">Import save</div><h2>This file can’t be imported</h2><p role="alert">${esc(error)}</p><p class="note">Nothing was changed.</p><div class="btn-row"><button class="btn" data-act="close-modal">OK</button></div>`);
+  }
+  function applyImport(text) {
+    pendingImport = null;
+    closeModal(); // before the swap, so the old game's paused speed isn't copied onto the imported one
+    const res = game.importSave(text);
+    if (!res.ok) { saveErrorModal(res.error); render(); return; }
+    companyPane = 'profile'; historyFilter = 'all'; historyLimit = 25;
+    backStack.length = 0; routeQuery = ''; fleetQuery = ''; finderQuery = ''; finderMarket = 'all'; finderKind = 'passenger'; networkQuery = '';
+    pendingMode = null; tab = 'routes'; page = null; pick = null; addFor = null; opsOpen = false; contractReview = null; board.length = 0; profitView = false; map.setProfitView(false); coverView = false; map.setCoverView(false); overShown = false; guideFinished = null;
+    mobileTab = 'map'; mobilePreview = null; mobileTools = false; mobileFleetHub = 'all'; mobileGuideExpanded = false;
+    select(null);
+    map.fit();
+    toast({ text: `Save imported: ${res.summary.company}`, kind: 'good' });
+    render();
+  }
+  async function readSaveFile(file) {
+    let text;
+    try { text = await file.text(); } catch { saveErrorModal('The file could not be read.'); render(); return; }
+    const check = game.checkSave(text);
+    if (!check.ok) { saveErrorModal(check.error); render(); return; }
+    if (!game.state) { applyImport(text); return; }
+    pendingImport = text;
+    const sum = check.summary;
+    showModal(`<div class="eyebrow">Import save</div><h2>Replace your current game?</h2><p>Your current airline, <strong>${esc(game.state.company?.name || '')}</strong>, will be replaced by this save. Export it first if you want to keep it.</p>
+      ${kv('Airline', esc(sum.company))}${kv('Cash', fmtMoney(sum.money), 'mono')}${kv('Day', String(sum.day + 1), 'mono')}${kv('Routes', String(sum.routes), 'mono')}${kv('Aircraft', String(sum.planes), 'mono')}
+      ${check.version === 1 ? '<p class="note">This save is from an older version of the game and will be updated as it loads.</p>' : ''}
+      <div class="btn-row"><button class="btn ghost" data-act="close-modal">Cancel</button><button class="btn danger" data-act="save-import-confirm">Replace game</button></div>`);
+    render();
+  }
+  function pickSaveFile() {
+    if (!saveInput) {
+      saveInput = document.createElement('input');
+      saveInput.type = 'file'; saveInput.accept = '.json,application/json'; saveInput.hidden = true;
+      saveInput.addEventListener('change', () => { const f = saveInput.files?.[0]; saveInput.value = ''; if (f) void readSaveFile(f); });
+      document.body.append(saveInput);
+    }
+    saveInput.click();
+  }
 
   const actions = {
     'pwa-open': () => appModal(),
@@ -2955,8 +3016,12 @@ export function createUI(map, view) {
     'compact-speed': (arg) => { resumeSpeed = +arg; if (game.state.speed) game.setSpeed(resumeSpeed); },
     zoom: (arg) => (arg === 'fit' ? map.fit() : map.zoomBy(arg === 'in' ? 1.6 : 1 / 1.6)),
     mute: () => { audio.toggle(); },
+    theme: (arg) => { theme.set(arg); },
     'map-mode': () => { map.setMode(map.getMode() === 'globe' ? 'flat' : 'globe'); mobileTools = false; },
     share: () => share(),
+    'save-export': () => exportSave(),
+    'save-import': () => pickSaveFile(),
+    'save-import-confirm': () => { if (pendingImport) applyImport(pendingImport); },
     mode: (arg) => {
       const sc = SCENARIOS.find((x) => x.id === arg);
       const home = arg === 'daily' ? game.dailyHome().id : sc.home;
