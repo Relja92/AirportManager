@@ -180,6 +180,7 @@ const RAW = [
   ['RIX', 'Riga', 'LV', 56.92, 23.97, 1], ['TLL', 'Tallinn', 'EE', 59.41, 24.83, 1], ['VNO', 'Vilnius', 'LT', 54.63, 25.29, 1],
   ['KRK', 'Kraków', 'PL', 50.08, 19.78, 2], ['GDN', 'Gdańsk', 'PL', 54.38, 18.47, 1], ['CLJ', 'Cluj-Napoca', 'RO', 46.79, 23.69, 1],
   ['SPU', 'Split', 'HR', 43.54, 16.3, 1], ['DBV', 'Dubrovnik', 'HR', 42.56, 18.27, 1], ['INI', 'Niš', 'RS', 43.34, 21.85, 1],
+  ['QND', 'Novi Sad', 'RS', 45.39, 19.84, 2], // Fictional: Novi Sad has no commercial airport (only the Čenej airfield)
   ['PRN', 'Pristina', 'XK', 42.57, 21.04, 1], ['KIV', 'Chișinău', 'MD', 46.93, 28.93, 1], ['MSQ', 'Minsk', 'BY', 53.88, 28.03, 1],
   ['GLA', 'Glasgow', 'GB', 55.87, -4.43, 2], ['BHX', 'Birmingham', 'GB', 52.45, -1.75, 2], ['BFS', 'Belfast', 'GB', 54.66, -6.22, 1],
   ['LUX', 'Luxembourg', 'LU', 49.63, 6.2, 1], ['BSL', 'Basel', 'CH', 47.59, 7.53, 1],
