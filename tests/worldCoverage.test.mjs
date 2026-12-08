@@ -31,6 +31,25 @@ test('milestones climb to the whole map and every airport belongs to a continent
   assert.match(milestoneName(WORLD_MILESTONES[WORLD_MILESTONES.length - 1]), /every airport/);
 });
 
+test('Novi Sad is a Serbian regional airport at Belgrade’s level, counted in Europe', () => {
+  const qnd = AIRPORTS.filter((a) => a.id === 'QND');
+  assert.equal(qnd.length, 1, 'exactly one QND');
+  const [nov] = qnd, beg = AIRPORTS.find((a) => a.id === 'BEG');
+  assert.equal(nov.city, 'Novi Sad');
+  assert.equal(nov.country, 'RS');
+  assert.equal(nov.size, beg.size);
+  assert.equal(nov.size, 2);
+  assert.equal(nov.leisure, false);
+  assert.equal(nov.market.id, 'regional');
+  assert.equal(nov.market.id, beg.market.id);
+  assert.equal(continentOf(nov), 'Europe');
+  const europe = game.worldProgress().continents.find((c) => c.name === 'Europe');
+  assert.equal(europe.total, AIRPORTS.filter((a) => continentOf(a) === 'Europe').length);
+  link('QND');
+  assert.ok(game.isServed('QND'));
+  assert.equal(game.worldProgress().continents.find((c) => c.name === 'Europe').served, 2);
+});
+
 test('a new airline serves only its own hub', () => {
   const w = game.worldProgress();
   assert.equal(w.served, 1);
