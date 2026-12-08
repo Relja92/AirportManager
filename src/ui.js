@@ -147,6 +147,9 @@ export function createUI(map, view) {
   let navOpen = false; // hamburger menu, on narrow screens
   let sel = null; // { kind: 'airport' | 'plane', id }
   let pendingMode = null; // scenario waiting for the player to pick an airport
+  let saveWarnDismissed = false; // the player closed the warning for the current run of failed saves
+  let saveWarnShown = false; // the warning appeared during the current run of failed saves
+  let backupHidden = false, backupDownloaded = false; // start screen notice about a save that could not be opened
   let calMonth = null, calDay = null;
   let launch = null;
   let commercialReview = null;
@@ -2021,6 +2024,16 @@ export function createUI(map, view) {
   }
 
   // ---------- start screen ----------
+  // Shown while a save that could not be opened is kept under its backup key.
+  function backupNoticeHTML() {
+    if (backupHidden || !game.saveBackup()) return '';
+    return `<div class="save-backup-notice" role="alert"><strong>Your previous save could not be opened.</strong>
+      <p>It may be damaged. Its data is kept as a backup and starting a new game won’t erase it. Download it to keep a copy or to ask for help recovering it.</p>
+      <div class="btn-row"><button class="btn small" data-act="save-backup-download">Download backup</button>${backupDownloaded
+        ? '<button class="btn ghost small" data-act="save-backup-delete">Delete backup</button>'
+        : '<button class="btn ghost small" data-act="save-backup-hide">Hide</button>'}</div></div>`;
+  }
+
   function introHTML() {
     if (pendingMode) {
       const sc = SCENARIOS.find((x) => x.id === pendingMode);
@@ -2041,7 +2054,7 @@ export function createUI(map, view) {
         <div class="row"><span class="name">${sc.name}</span><span class="medal">${medal}</span></div>
         <div class="sub">${desc}</div></button>`;
     }).join('');
-    return `<div class="eyebrow">Airport Manager</div><h1>Build an airport the world flies through.</h1>
+    return `${backupNoticeHTML()}<div class="eyebrow">Airport Manager</div><h1>Build an airport the world flies through.</h1>
       <button class="item clickable intro-tutorial" data-act="guide-library"><span class="intro-tutorial-icon" aria-hidden="true">${icon('learn')}</span><span><strong>Tutorials</strong><span class="sub">New here? Start with a guided first flight, or explore the other lessons.</span></span><span class="intro-tutorial-arrow" aria-hidden="true">›</span></button>
       <button class="btn ghost wide" data-act="pwa-open">${pwa.getState().installed ? 'App & offline play' : 'Install on your phone'}${pwa.getState().updateReady ? ' · Update available' : ''}</button>
       <div class="section-label" style="margin-top:12px">Difficulty</div>
@@ -2469,6 +2482,7 @@ export function createUI(map, view) {
     $('#panel').classList.toggle('route-list-mode', tab === 'routes');
     $('#board').hidden = !s || !board.length;
     $('#intro').hidden = !!s;
+    renderSaveWarning();
     if (!s) setHTML($('#intro'), introHTML());
     map.setShowRivals(!!s && page === 'rivals');
     $('#mode-toggle').textContent = map.getMode() === 'globe' ? 'Map view' : 'Earth view';
@@ -2641,6 +2655,28 @@ export function createUI(map, view) {
     link.click();
     setTimeout(() => URL.revokeObjectURL(link.href), 2000);
     toast({ text: `Save exported as ${out.filename}`, kind: 'good' });
+  }
+  function downloadBackup() {
+    const out = game.saveBackup();
+    if (!out) return;
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(new Blob([out.text], { type: 'application/json' }));
+    link.download = out.filename;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 2000);
+    backupDownloaded = true;
+    toast({ text: `Backup downloaded as ${out.filename}`, kind: 'good' });
+  }
+  // A persistent warning while the browser refuses to store the game. Shown once per run of failures.
+  function renderSaveWarning() {
+    const el = $('#save-warning');
+    const show = !!game.state && game.saveFailed && !saveWarnDismissed;
+    if (show) saveWarnShown = true;
+    if (el.hidden === !show) return;
+    el.hidden = !show;
+    setHTML(el, show ? `<div class="save-warning-text"><strong>Your progress isn’t being saved.</strong>
+      <span>This browser won’t let the game store data (storage may be full, blocked or in private mode). If you close or reload the page, progress since the last save will be lost. Export a save file to keep it.</span></div>
+      <div class="save-warning-actions"><button class="btn small" data-act="save-export">Export save</button><button class="x" data-act="save-warning-dismiss" aria-label="Dismiss warning">×</button></div>` : '');
   }
   function saveErrorModal(error) {
     showModal(`<div class="eyebrow">Import save</div><h2>This file can’t be imported</h2><p role="alert">${esc(error)}</p><p class="note">Nothing was changed.</p><div class="btn-row"><button class="btn" data-act="close-modal">OK</button></div>`);
@@ -3021,6 +3057,10 @@ export function createUI(map, view) {
     share: () => share(),
     'save-export': () => exportSave(),
     'save-import': () => pickSaveFile(),
+    'save-warning-dismiss': () => { saveWarnDismissed = true; },
+    'save-backup-download': () => downloadBackup(),
+    'save-backup-hide': () => { backupHidden = true; },
+    'save-backup-delete': () => { game.deleteSaveBackup(); backupHidden = true; toast({ text: 'Backup deleted', kind: 'good' }); },
     'save-import-confirm': () => { if (pendingImport) applyImport(pendingImport); },
     mode: (arg) => {
       const sc = SCENARIOS.find((x) => x.id === arg);
@@ -3128,6 +3168,13 @@ export function createUI(map, view) {
     if (e.matches && game.state && !page && !sel && !opsOpen && mobileTab === 'map') map.focus(game.state.active, 3);
   });
   game.on('toast', toast);
+  game.on('save-status', ({ failed }) => {
+    if (!failed) {
+      if (saveWarnShown) toast({ text: 'Saving works again. Your progress is being stored.', kind: 'good' });
+      saveWarnDismissed = false; saveWarnShown = false;
+    }
+    renderSaveWarning();
+  });
   game.on('change', render);
   game.on('choice', strikeModal);
   game.on('over', () => render());

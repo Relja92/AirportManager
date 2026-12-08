@@ -378,6 +378,23 @@ select {
 .toast.out { opacity: 0; transition: opacity 0.4s; }
 @keyframes toast-in { from { opacity: 0; transform: translateY(8px); } }
 
+/* Shown while saves fail; stays until dismissed or saving works again. */
+#save-warning {
+  position: fixed; top: calc(var(--hud-bottom) + 8px); left: 50%; transform: translateX(-50%); z-index: 13;
+  width: min(560px, calc(100vw - 24px)); display: flex; align-items: flex-start; gap: 12px;
+  background: var(--panel-solid); color: var(--text); border: 1px solid var(--line-strong); border-left: 3px solid var(--bad);
+  border-radius: 8px; padding: 10px 12px; font-size: 13px; line-height: 1.45; box-shadow: 0 6px 24px rgba(0,0,0,.25);
+}
+.save-warning-text { flex: 1; min-width: 0; }
+.save-warning-text strong { display: block; color: var(--bad); margin-bottom: 2px; }
+.save-warning-text span { color: var(--muted); }
+.save-warning-actions { display: flex; align-items: center; gap: 6px; flex: none; }
+.save-warning-actions .x { background: none; border: 0; color: var(--muted); cursor: pointer; font-size: 20px; line-height: 1; width: 32px; height: 32px; }
+.save-warning-actions .x:hover { color: var(--text); }
+.save-backup-notice { margin: 0 0 14px; padding: 10px 12px; border: 1px solid var(--line-strong); border-left: 3px solid var(--bad); border-radius: 8px; background: rgba(var(--tint-rgb), .03); font-size: 13px; }
+.save-backup-notice strong { color: var(--bad); }
+#intro .save-backup-notice p { margin: 4px 0 8px; font-size: 12px; line-height: 1.45; }
+
 #tooltip {
   position: fixed; z-index: 9; pointer-events: none; background: var(--panel-solid);
   border: 1px solid var(--line-strong); border-radius: 6px; padding: 5px 9px; font-size: 12.5px; white-space: nowrap;
