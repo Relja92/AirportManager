@@ -9,7 +9,7 @@ import { audio } from './audio.js';
 import { ROUTE_FILTERS, routeStatus } from './routeStatus.js';
 import { FLEET_FILTERS, fleetMatches, aircraftPlan, applyAircraftPlan, fleetBatchPlan, applyFleetBatch } from './aircraftManagement.js';
 import { ATTENTION_GROUPS, operationsAttention, contractDueSoon, resolveAlertTarget, alertTargetLabel } from './operationsAttention.js';
-import { matchesSearch, airportMatches, routeMatches, planeMatches, searchNetwork } from './search.js';
+import { airportMatches, routeMatches, planeMatches, searchNetwork } from './search.js';
 import { RESULT_DAYS, changeOutcome } from './changeResults.js';
 import { icon } from './icons.js';
 import { pwa } from './pwa.js';
@@ -905,7 +905,6 @@ export function createUI(map, view) {
     const scoped = s.planes.filter((p) => opsHub === 'all' || p.hub === opsHub);
     const shown = scoped.filter(planeShown);
     const rows = [...shown].sort(by).map((p) => {
-      const t = AIRCRAFT[p.type];
       const r = game.route(p.routeId);
       const risk = game.breakdownRisk(p);
       const flags = fleetFlags(p);
@@ -930,7 +929,7 @@ export function createUI(map, view) {
 
   // Live departures board under the airport close-up.
   function viewLegend(id) {
-    const s = game.state, h = game.hub(id);
+    const h = game.hub(id);
     const planes = game.planesAt(id);
     const hm = (m) => `${Math.floor(m / 60)}h ${String(Math.floor(m % 60)).padStart(2, '0')}m`;
     const rows = planes.map((p) => {
@@ -1635,7 +1634,7 @@ export function createUI(map, view) {
       <div class="tut-actions">${t.go ? `<button class="btn ghost small" data-act="tip-go" data-arg="${t.id}">Show me</button>` : '<span></span>'}
         <button class="btn small" data-act="tip-ok" data-arg="${t.id}">Got it</button></div>`;
   }
-  function coachText(s) {
+  function coachText() {
     const hub = game.activeHub;
     const routes = game.routesAt(hub.id), planes = game.planesAt(hub.id);
     if (!routes.length) return `Click an airport near ${hub.id} on the map to open a route.`;
@@ -1831,12 +1830,11 @@ export function createUI(map, view) {
   }
 
   function routeCard(a, route, tier) {
-    const s = game.state;
     const f = game.routeFactors(route);
     const planes = game.planesOn(route.id);
     const y = route.yesterday;
     const profit = game.routeProfit(route);
-    const cargoOnly = game.cargoOnly(route), freight = game.freightStatus(route);
+    const cargoOnly = game.cargoOnly(route);
     const load = cargoOnly ? y?.freight?.capacity ? Math.round(y.freight.delivered/y.freight.capacity*100) : null : y?.seats ? Math.round(y.pax/y.seats*100) : null;
     const metric = (label, value, cls = '') => `<div><span>${label}</span><b class="${cls}">${value}</b></div>`;
     const shut = game.closed(route.dest) || game.closed(route.hub);
@@ -2554,7 +2552,7 @@ export function createUI(map, view) {
       setHTML($('#page-body'), (page === 'market' ? marketTab : TAB_HTML[page])(s));
     }
     const tip = currentTip(s);
-    const coach = currentLesson(s) ? '' : tip ? tipHTML(tip) : esc(coachText(s));
+    const coach = currentLesson(s) ? '' : tip ? tipHTML(tip) : esc(coachText());
     // Don't rebuild the panel under an open dropdown.
     if (document.activeElement?.tagName !== 'SELECT') {
       const mobile = mobileMedia.matches;

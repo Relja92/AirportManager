@@ -3,7 +3,7 @@ import { geoDistance } from 'd3-geo';
 import { AIRPORTS, AIRPORT_BY_ID } from './data/airports.js';
 import {
   AIRCRAFT, AIRCRAFT_LIST, UPGRADES, UPGRADE_KEYS, GOALS, SCENARIO_BY_ID, CABINS, USED,
-  ROUTE_CAP, PLANE_CAP, AMENITY_INCOME, CARGO_FILL, CARGO_RATE, ACHIEVEMENTS, LISTING_VALUE, DIFFICULTY, difficultyOf, maxLevel, totalLevels, rankFor, bestRank,
+  ROUTE_CAP, PLANE_CAP, AMENITY_INCOME, CARGO_FILL, CARGO_RATE, ACHIEVEMENTS, LISTING_VALUE, DIFFICULTY, difficultyOf, maxLevel, totalLevels, bestRank,
 } from './data/catalog.js';
 import { scheduleEvents, eventDemand, fuelFactor, closedBy, aircraftDiscount, describe } from './events.js';
 import { createRivals, stepRivals, competition, rivalAt, pressureOn, removeRival, addLateRivals, canTakeOver } from './rivals.js';

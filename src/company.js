@@ -26,7 +26,7 @@ export function nameProblem(value, max = 40) {
   const name = cleanName(value);
   if (!name) return 'Enter a name.';
   if ([...name].length > max) return `Use ${max} characters or fewer.`;
-  if (!/^[\p{L}\p{M}\p{N} .,'’()\-]+$/u.test(name)) return 'Use letters, numbers, spaces, apostrophes, periods, commas, brackets or hyphens.';
+  if (!/^[\p{L}\p{M}\p{N} .,'’()-]+$/u.test(name)) return 'Use letters, numbers, spaces, apostrophes, periods, commas, brackets or hyphens.';
   return null;
 }
 

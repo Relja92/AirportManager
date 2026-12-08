@@ -1,8 +1,7 @@
 import {test,beforeEach} from 'node:test';
 import assert from 'node:assert/strict';
 import {setupPartnership} from './partnershipFixture.mjs';
-import {PARTNERSHIP_TERMS,partnerReservation,partnerSeats,partnerRouteId} from '../src/partnerships.js';
-import {AIRCRAFT} from '../src/data/catalog.js';
+import {partnerReservation,partnerSeats,partnerRouteId} from '../src/partnerships.js';
 import {routeEconomy,stepRivals} from '../src/rivals.js';
 import {operationsAttention,resolveAlertTarget} from '../src/operationsAttention.js';
 const store={};globalThis.localStorage={getItem:k=>store[k]??null,setItem:(k,v)=>store[k]=v};

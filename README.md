@@ -18,6 +18,7 @@ Open the local address printed by Vite. Game progress is stored in the browser.
 ## Build and test
 
 ```sh
+npm run lint
 npm test
 npm run build
 npm run preview

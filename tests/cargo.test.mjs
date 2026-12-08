@@ -1,7 +1,7 @@
 import {test,beforeEach} from 'node:test';
 import assert from 'node:assert/strict';
 import {AIRCRAFT,GOALS,ACHIEVEMENTS} from '../src/data/catalog.js';
-import {freightHold,freightService} from '../src/cargo.js';
+import {freightHold} from '../src/cargo.js';
 import {routeEconomy,rivalPolicyQuote} from '../src/rivals.js';
 import {aircraftPlan,fleetMatches} from '../src/aircraftManagement.js';
 const store={};globalThis.localStorage={getItem:k=>store[k]??null,setItem:(k,v)=>store[k]=v};

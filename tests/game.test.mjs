@@ -16,8 +16,6 @@ const { changeOutcome, collectChangeResults } = await import('../src/changeResul
 const { matchesSearch, routeMatches, planeMatches, searchNetwork } = await import('../src/search.js');
 const { AIRCRAFT, AIRCRAFT_LIST, UPGRADES, DIFFICULTY, LISTING_VALUE, ACHIEVEMENTS, GOALS, maxLevel } = await import('../src/data/catalog.js');
 const { AIRPORTS, AIRPORT_BY_ID, CONTINENTS, continentOf } = await import('../src/data/airports.js');
-const { geoDistance } = await import('d3-geo');
-const kmBetween = (a, b) => geoDistance([AIRPORT_BY_ID[a].lon, AIRPORT_BY_ID[a].lat], [AIRPORT_BY_ID[b].lon, AIRPORT_BY_ID[b].lat]) * 6371;
 
 const DAY = 1440;
 let s;

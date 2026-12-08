@@ -1,5 +1,4 @@
 import { AIRCRAFT } from './data/catalog.js';
-import { AIRPORT_BY_ID } from './data/airports.js';
 import { routeMarket } from './data/markets.js';
 
 export const PASSENGERS = {

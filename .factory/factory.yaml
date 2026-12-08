@@ -10,6 +10,7 @@ setup:
 
 # Must all pass (exit code 0) before a task goes to review.
 checks:
+  - "npm run lint"
   - "npm run test"
 
 # How many times the agent gets the failing check output to fix it.

@@ -1,6 +1,6 @@
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { AIRCRAFT, GOALS, ACHIEVEMENTS } from '../src/data/catalog.js';
+import { GOALS, ACHIEVEMENTS } from '../src/data/catalog.js';
 import { liveIncidents, responseCases, responseContext, responseTargets, responseAircraft, responseQuote, disruptionForecast, contractOutlook, contractDeadline } from '../src/disruptions.js';
 import { operationsAttention } from '../src/operationsAttention.js';
 import { aircraftPlan, fleetMatches } from '../src/aircraftManagement.js';
