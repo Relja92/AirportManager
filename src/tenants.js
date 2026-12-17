@@ -3,7 +3,7 @@
 import { AIRPORT_BY_ID } from './data/airports.js';
 import { AIRCRAFT, AMENITY_INCOME } from './data/catalog.js';
 import { airlineKey } from './partnerships.js';
-import { routeEconomy } from './rivals.js';
+import { routeEconomy, marketOverlap } from './rivals.js';
 
 export const TENANT_FEES = {
   low: { name: 'Low', rate: 0.7 },
@@ -39,6 +39,57 @@ export function tenantLeaseFor(s, rv, rr) {
   return (s.tenants?.leases || []).find((l) => l.rivalId === rv.id && l.airlineKey === key && l.from === rr.hub && l.hub === rr.dest) || null;
 }
 
+// ---------- read-only views for the interface (pure, testable under Node) ----------
+
+export const TENANT_REQUEST_WARN_DAYS = 1; // a request expiring within this many days needs an answer
+export const TENANT_LEASE_WARN_DAYS = 2; // a lease ending within this many days is flagged
+const emptyIncome = () => ({ rent: 0, landing: 0, shops: 0, total: 0 });
+const addIncome = (a, b) => { a.rent += b.rent || 0; a.landing += b.landing || 0; a.shops += b.shops || 0; a.total += b.total || 0; return a; };
+
+// The rival and its route behind a lease or request, while it is still the same airline flying the same route.
+export function tenantRivalRoute(s, x) {
+  const rv = x && s.rivals.find((r) => r.id === x.rivalId);
+  if (!rv?.hub || airlineKey(rv) !== x.airlineKey) return null;
+  const rr = rv.routes.find((r) => r.hub === x.from && r.dest === x.hub);
+  return rr ? { rv, rr } : null;
+}
+
+// What a lease or request would pay per day at today's traffic, or null if the route is gone.
+export function tenantEstimate(s, x) {
+  const hub = s.hubs.find((h) => h.id === x.hub), found = tenantRivalRoute(s, x);
+  return hub && found ? tenantIncome(hub, found.rr.type, routeEconomy(s, found.rv, found.rr)) : null;
+}
+
+// Your routes whose market the tenant's route shares, strongest overlap first.
+export function tenantOverlaps(s, x) {
+  return s.routes.map((route) => ({ route, overlap: marketOverlap(route.hub, route.dest, x.from, x.hub) }))
+    .filter((o) => o.overlap > 0).sort((a, b) => b.overlap - a.overlap);
+}
+
+// Airport income per hub, split into stand rent, landing fees and shop income.
+// 'yesterday' reads the closed day's ledger; 'today' estimates the current leases at today's traffic.
+export function tenantIncomeByHub(s, when = 'yesterday') {
+  const by = new Map();
+  const at = (id) => { if (!by.has(id)) by.set(id, { hub: id, ...emptyIncome() }); return by.get(id); };
+  if (when === 'today') {
+    for (const l of s.tenants?.leases || []) { const est = tenantEstimate(s, l); if (est) addIncome(at(l.hub), est); }
+  } else if (s.yesterday?.tenantHubs) {
+    for (const [id, x] of Object.entries(s.yesterday.tenantHubs)) addIncome(at(id), x);
+  } else if (s.yesterday?.tenants) {
+    // Saves from before the per-hub ledger: rebuild it from what each lease paid yesterday.
+    for (const l of s.tenants?.leases || []) if (l.yesterday) addIncome(at(l.hub), l.yesterday);
+  }
+  return [...by.values()].filter((x) => x.total > 0).sort((a, b) => b.total - a.total || a.hub.localeCompare(b.hub));
+}
+
+// The stands one rival rents at your hubs: where, how long is left and what it paid yesterday.
+export function rivalStands(s, rv) {
+  const key = airlineKey(rv);
+  return (s.tenants?.leases || []).filter((l) => l.rivalId === rv.id && l.airlineKey === key)
+    .map((l) => ({ lease: l, hub: l.hub, from: l.from, daysLeft: tenantDaysLeft(s, l), yesterday: l.yesterday?.total ?? null }))
+    .sort((a, b) => a.hub.localeCompare(b.hub));
+}
+
 export const tenantActions = {
   migrateTenants() {
     const s = this.state;
@@ -53,6 +104,8 @@ export const tenantActions = {
     s.today.tenants ??= 0;
   },
   letStands(hubId) { return letStands(this.state, hubId); },
+  // Added to a 'no free gates' message when stands let to other airlines are part of the reason.
+  letNote(hubId) { const n = letStands(this.state, hubId); return n ? ` (${n} let to other airlines)` : ''; },
   tenantLeases(hubId) { return tenantLeasesAt(this.state, hubId); },
   tenantRequests(hubId) { return tenantRequestsAt(this.state, hubId); },
   // The rival a lease or request belongs to, while it is still the same airline.
@@ -121,7 +174,7 @@ export const tenantActions = {
     const lease = { id: q.id, hub: q.hub, rivalId: q.rivalId, airlineKey: q.airlineKey, name: q.name, from: q.from, type: q.type,
       days: q.days, start: s.day, end: s.day + q.days, yesterday: null, earned: 0 };
     s.tenants.leases.push(lease);
-    this.emit('toast', { text: `${q.name} now rents a stand at ${q.hub} for ${q.days} days`, kind: 'good', sound: quiet ? undefined : 'buy', at: q.hub });
+    this.emit('toast', { text: `${q.name} now rents a stand at ${q.hub} for ${q.days} days`, kind: 'good', sound: quiet ? undefined : 'buy', at: q.hub, target: { kind: 'hub', id: q.hub } });
     if (!quiet) this.changed(); else this._rev++;
     return null;
   },
@@ -136,7 +189,7 @@ export const tenantActions = {
     const why = this.whyNotAcceptTenant(q.id);
     if (!why) return this.acceptTenant(q.id, true);
     this.state.tenants.requests = this.state.tenants.requests.filter((x) => x !== q);
-    this.emit('toast', { text: `Declined ${q.name}’s request for a stand at ${q.hub}: ${why.charAt(0).toLowerCase()}${why.slice(1)}`, kind: 'bad', at: q.hub });
+    this.emit('toast', { text: `Declined ${q.name}’s request for a stand at ${q.hub}: ${why.charAt(0).toLowerCase()}${why.slice(1)}`, kind: 'bad', at: q.hub, target: { kind: 'hub', id: q.hub } });
     this._rev++;
     return why;
   },
@@ -145,7 +198,7 @@ export const tenantActions = {
     const s = this.state;
     s.tenants.leases = s.tenants.leases.filter((l) => l !== lease);
     this._rev++;
-    this.emit('toast', { text: `${lease.name}’s stand lease at ${lease.hub} ended: ${reason}. The stand is back on offer`, kind, at: lease.hub });
+    this.emit('toast', { text: `${lease.name}’s stand lease at ${lease.hub} ended: ${reason}. The stand is back on offer`, kind, at: lease.hub, target: { kind: 'hub', id: lease.hub } });
   },
   // Taking an airline over ends its leases and requests at once.
   endTenantsOf(rv, reason) {
@@ -168,7 +221,7 @@ export const tenantActions = {
       s.tenants.requests = s.tenants.requests.filter((x) => x !== q);
       if (s.day >= q.expires && this.tenantRoute(q)) {
         const full = this.planesAt(q.hub).length >= this.planeCap(this.hub(q.hub));
-        this.emit('toast', { text: `${q.name}’s request for a stand at ${q.hub} expired${full ? ': your own aircraft fill every free gate, so it couldn’t be let' : ''}`, at: q.hub });
+        this.emit('toast', { text: `${q.name}’s request for a stand at ${q.hub} expired${full ? ': your own aircraft fill every free gate, so it couldn’t be let' : ''}`, at: q.hub, target: { kind: 'hub', id: q.hub } });
       }
     }
   },
@@ -183,6 +236,9 @@ export const tenantActions = {
       s.money += income.total;
       s.today.rev += income.total;
       s.today.tenants = (s.today.tenants || 0) + income.total;
+      // Per-hub breakdown for the Finance page; copied to s.yesterday with the rest of the ledger.
+      const byHub = (s.today.tenantHubs ||= {});
+      addIncome(byHub[lease.hub] ||= emptyIncome(), income);
       lease.yesterday = { rent: income.rent, landing: income.landing, shops: income.shops, total: income.total };
       lease.earned = (lease.earned || 0) + income.total;
       rr.tenantDay = (rr.tenantDay || 0) + income.total;
@@ -209,7 +265,7 @@ export const tenantActions = {
         s.tenants.requests.push(q);
         this._rev++;
         if (tenancyOf(hub).auto) this.autoAnswer(q);
-        else this.emit('toast', { text: `${rv.name} asks to rent a stand at ${hub.id} for ${days} days`, kind: 'goal', at: hub.id });
+        else this.emit('toast', { text: `${rv.name} asks to rent a stand at ${hub.id} for ${days} days`, kind: 'goal', at: hub.id, target: { kind: 'hub', id: hub.id } });
       }
     }
   },
