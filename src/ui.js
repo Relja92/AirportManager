@@ -551,7 +551,7 @@ export function createUI(map, view) {
     };
     const request = (q) => {
       const why = game.whyNotAcceptTenant(q.id), left = Math.max(0, q.expires - s.day);
-      return `<div class="tenant-row"><div class="row"><b>${esc(q.name)}</b><span class="sub">${q.days} days · answer within ${plural(left, 'day')}</span></div>
+      return `<div class="tenant-row"><div class="row"><b>${esc(q.name)}</b><span class="sub">${q.renew ? 'Renewal · ' : ''}${q.days} days · answer within ${plural(left, 'day')}</span></div>
         <div class="sub">${AIRCRAFT[q.type].name} · ${q.from} → ${q.hub}</div>
         ${estimate(q)}${overlaps(q)}
         ${why ? `<div class="why amber">${esc(why)}</div>` : ''}
@@ -560,7 +560,7 @@ export function createUI(map, view) {
     const lease = (l) => `<div class="tenant-row"><div class="row"><b>${esc(l.name)}</b><span class="sub">${plural(tenantDaysLeft(s, l), 'day')} left</span></div>
       <div class="row"><span class="sub">${AIRCRAFT[l.type].name} · ${l.from} → ${l.hub}</span><span class="mono ${l.yesterday ? 'good' : 'sub'}" data-tip="Yesterday: stand rent, landing fees and shop income">${l.yesterday ? fmtSigned(l.yesterday.total) : 'No income yet'}</span></div></div>`;
     return `<div class="item tenant-card" id="tenants-${hub.id}"><div class="section-label">Other airlines</div>
-      <p class="note">Rent spare gates to airlines that fly here. Tenants pay stand rent, ${term('landing fees', 'landingFee')} and a share of shop income; airlines without a lease keep landing for free. A let stand is a gate your own aircraft can’t use.</p>
+      <p class="note">Rent spare gates to airlines that fly here. Tenants pay stand rent, ${term('landing fees', 'landingFee')} and a share of shop income; airlines without a lease keep landing for free. In return their route gets this terminal’s demand bonus and quicker turnarounds here, so it competes harder with yours. Airlines ask only when that pays them; higher fees mean fewer takers. A let stand is a gate your own aircraft can’t use.</p>
       <div class="row"><span>${term('Stands offered', 'standsLet')}</span><span class="tenant-stepper"><button class="btn ghost small" data-act="tenant-stands" data-arg="${hub.id}:${t.stands - 1}" aria-label="Offer one stand fewer" ${fewer ? `disabled data-tip="${esc(fewer)}"` : ''}>−</button><b class="mono">${t.stands}</b><button class="btn ghost small" data-act="tenant-stands" data-arg="${hub.id}:${t.stands + 1}" aria-label="Offer one more stand" ${more ? `disabled data-tip="${esc(more)}"` : ''}>+</button></span></div>
       <div class="row"><label for="tenant-fee-${hub.id}" ${tipAttr('feeLevel')}>Fee level</label><select id="tenant-fee-${hub.id}" data-act="tenant-fee">${Object.entries(TENANT_FEES).map(([id, f]) => `<option value="${hub.id}:${id}" ${t.fee === id ? 'selected' : ''}>${f.name} · ${Math.round(f.rate * 100)}%</option>`).join('')}</select></div>
       <div class="row"><span id="tenant-auto-${hub.id}">Accept requests automatically</span><button class="chip ${t.auto ? 'on' : ''}" role="switch" aria-checked="${t.auto}" aria-labelledby="tenant-auto-${hub.id}" data-act="tenant-auto" data-arg="${hub.id}">${t.auto ? 'On' : 'Off'}</button></div>

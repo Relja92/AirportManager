@@ -35,9 +35,9 @@ afterEach(() => { game.rand = realRand; game.silent = false; });
 
 function request() {
   assert.equal(game.setTenantStands('LHR', 1), null);
-  game.rand = () => 0;
+  // The stand Meridian's planning turn decided it wants, filed the next morning.
+  rv.routes[0].standWish = { days: 14 };
   game.stepTenants();
-  game.rand = realRand;
   return s.tenants.requests.at(-1);
 }
 function lease() {
@@ -46,9 +46,9 @@ function lease() {
   return s.tenants.leases[0];
 }
 
-test('a request is quoted at what its route would pay today', () => {
+test('a request is quoted at what its route would pay today with the stand', () => {
   const q = request();
-  const expected = tenantIncome(hub, 'heron', routeEconomy(s, rv, rv.routes[0]));
+  const expected = tenantIncome(hub, 'heron', routeEconomy(s, rv, rv.routes[0], { tenant: true }));
   const est = tenantEstimate(s, q);
   near(est.total, expected.total);
   near(est.rent + est.landing + est.shops, est.total);
