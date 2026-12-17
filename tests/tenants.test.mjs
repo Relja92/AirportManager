@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { AIRCRAFT, AMENITY_INCOME, GOALS, ACHIEVEMENTS } from '../src/data/catalog.js';
 import { AIRPORT_BY_ID } from '../src/data/airports.js';
 import { routeEconomy, stepRivals, removeRival, competition, standGain, standTerm } from '../src/rivals.js';
-import { tenantIncome, TENANT_RENT, TENANT_MIN_GAIN, tenantTurnaround } from '../src/tenants.js';
+import { tenantIncome, TENANT_RENT, TENANT_MIN_GAIN, tenantTurnaround, TENANT_EVICT_DAYS, TENANT_EVICT_BAR_DAYS, TENANT_PARTNER_DISCOUNT, tenantClosure, tenantRent } from '../src/tenants.js';
 
 const store = {};
 globalThis.localStorage = { getItem: (k) => store[k] ?? null, setItem: (k, v) => { store[k] = String(v); }, removeItem: (k) => { delete store[k]; } };
@@ -451,4 +451,214 @@ test('offered stands can be lowered one by one after own aircraft fill those gat
   assert.match(game.setTenantStands('LHR', 6), /free of your own aircraft/);
   for (let n = 4; n >= 0; n--) assert.equal(game.setTenantStands('LHR', n), null);
   assert.equal(hub.tenancy.stands, 0);
+});
+
+// ---------- eviction, partner discount, goals and closures ----------
+
+// An interline agreement with Meridian, active or not.
+function partner(status = 'active') {
+  s.partnerships.agreements = [{ id: 1, rivalId: rv.id, airlineKey: 'test-meridian', name: rv.name, status, terms: 'reciprocal', start: 0, end: 1e9 }];
+}
+
+test('ending a lease early pays the rival five days of rent, costs reputation and frees the stand', () => {
+  const l = lease(), rent = tenantRent(s, l);
+  near(rent, TENANT_RENT * AIRCRAFT.heron.fee * AIRPORT_BY_ID.LHR.market.operating);
+  const q = game.evictQuote(l.id);
+  assert.equal(q.why, null);
+  near(q.cost, TENANT_EVICT_DAYS * rent);
+  s.rep = 60;
+  const money = s.money, cost = s.today.cost, cash = rv.cash;
+  assert.equal(game.evictTenant(l.id), null);
+  near(money - s.money, q.cost);
+  near(s.today.cost - cost, q.cost);
+  near(rv.cash - cash, q.cost);
+  assert.equal(s.rep, 59);
+  assert.equal(s.tenants.leases.length, 0);
+  assert.equal(game.openStands('LHR'), 1, 'the stand is back on offer at once');
+  assert.match(s.log[0].text, /ended: you ended it early/);
+  assert.equal(game.evictTenant(l.id), 'That lease has already ended');
+});
+
+test('eviction is refused without the cash, and changes nothing', () => {
+  const l = lease();
+  s.money = game.evictQuote(l.id).cost - 1; s.rep = 60;
+  assert.equal(game.evictTenant(l.id), 'Not enough cash');
+  assert.equal(s.tenants.leases.length, 1);
+  assert.equal(s.rep, 60);
+});
+
+test('an evicted airline asks for no stand at that hub for 14 days', () => {
+  hub.levels.terminal = 4;
+  const l = lease();
+  // A renewal it had already filed goes with the lease.
+  rv.routes[0].standWish = { days: 30, renew: true };
+  game.stepTenants();
+  assert.equal(s.tenants.requests.length, 1);
+  assert.equal(game.evictTenant(l.id), null);
+  assert.equal(s.tenants.requests.length, 0);
+  // Neither its planning turn nor a wish left over from it turns into a request.
+  planDay();
+  assert.equal(s.tenants.requests.length, 0);
+  request();
+  assert.equal(s.tenants.requests.length, 0);
+  s.day += TENANT_EVICT_BAR_DAYS - 1; planDay();
+  assert.equal(s.tenants.requests.length, 0);
+  s.day += 1; planDay();
+  assert.equal(s.tenants.requests.length, 1, 'the bar has run out');
+  assert.deepEqual(s.tenants.barred, []);
+});
+
+test('an evicted airline does not renew its other stand at that hub during the bar', () => {
+  hub.levels.gates = 5; hub.levels.terminal = 4;
+  game.setTenantStands('LHR', 3); game.setTenantAuto('LHR', true);
+  rv.hubs.push({ id: 'AMS', level: 4 });
+  rv.routes.push({ hub: 'AMS', dest: 'LHR', type: 'heron', price: 1, service: 'balanced', cabin: 0, age: 0, lossDays: 0 });
+  for (const rr of rv.routes) { rr.standWish = { days: 14 }; game.stepTenants(); }
+  assert.equal(s.tenants.leases.length, 2);
+  const [evicted, kept] = s.tenants.leases;
+  assert.equal(game.evictTenant(evicted.id), null);
+  // The kept lease comes up for renewal while the bar runs: no renewal is planned or filed.
+  s.day = kept.end - 1; planDay();
+  assert.equal(s.tenants.requests.length, 0);
+  assert.equal(kept.end, 14);
+  rv.routes.find((r) => r.hub === kept.from).standWish = { days: 30, renew: true };
+  game.stepTenants();
+  assert.equal(s.tenants.requests.length, 0);
+  assert.equal(kept.end, 14);
+});
+
+test('the bar is per hub and per airline', () => {
+  const l = lease();
+  game.evictTenant(l.id);
+  const [ist] = rivalsInto(['IST']);
+  hub.levels.terminal = 4; planDay();
+  assert.equal(requestsFrom('IST').length, 1, 'another airline still asks');
+  assert.equal(ist.name, 'Airline IST');
+});
+
+test('an interline partner pays 20% less stand rent, and the player is paid exactly that', () => {
+  const day = { flights: 6, pax: 500, grounded: false };
+  const full = tenantIncome(hub, 'heron', day), cut = tenantIncome(hub, 'heron', day, true);
+  near(cut.rent, full.rent * (1 - TENANT_PARTNER_DISCOUNT));
+  near(cut.discount, full.rent * TENANT_PARTNER_DISCOUNT);
+  near(cut.landing, full.landing); near(cut.shops, full.shops);
+  const l = lease(), rr = rv.routes[0];
+  partner();
+  const charge = routeEconomy(s, rv, rr).tenant;
+  near(charge.rent, TENANT_RENT * AIRCRAFT.heron.fee * AIRPORT_BY_ID.LHR.market.operating * (1 - TENANT_PARTNER_DISCOUNT));
+  assert.ok(charge.discount > 0);
+  const money = s.money;
+  game.closeTenantDay();
+  near(s.money - money, charge.total);
+  near(rr.tenantDay, charge.total);
+  near(l.yesterday.discount, charge.discount);
+  // Evicting a partner costs five days of the discounted rent.
+  near(game.evictQuote(l.id).cost, TENANT_EVICT_DAYS * charge.rent);
+  assert.equal(game.evictQuote(l.id).partner, true);
+  // An ended agreement pays full rent again.
+  partner('ended');
+  near(routeEconomy(s, rv, rr).tenant.rent, full.rent);
+});
+
+test('a rival weighs the discounted rent, so a partner takes a stand an outsider would not', () => {
+  const rr = rv.routes[0];
+  hub.levels.terminal = 3;
+  // Reserved partner seats change the route too; holding them fixed leaves only the discount.
+  rr.partnerDay = { pax: 1 };
+  partner('ended');
+  const outsider = standGain(s, rv, rr);
+  partner('active');
+  const partnerGain = standGain(s, rv, rr), discount = routeEconomy(s, rv, rr, { tenant: true }).tenant.discount;
+  near(partnerGain - outsider, discount);
+  assert.ok(outsider < TENANT_MIN_GAIN && partnerGain >= TENANT_MIN_GAIN, `${outsider} / ${partnerGain}`);
+  partner('ended');
+  assert.equal(standTerm(s, rv, rr), null);
+  partner('active');
+  assert.equal(standTerm(s, rv, rr)?.days, 30);
+});
+
+test('a first tenant completes the goal, three airlines at once the achievement', () => {
+  s.goalsDone = s.goalsDone.filter((id) => id !== 'tenant1');
+  s.achDone = s.achDone.filter((id) => id !== 'landlord');
+  const goal = GOALS.find((g) => g.id === 'tenant1');
+  game.setTenantStands('LHR', 3);
+  const money = s.money;
+  game.acceptTenant(request().id);
+  assert.ok(s.goalsDone.includes('tenant1'));
+  near(s.money - money, goal.reward);
+  assert.equal(s.tenants.hosted, 1);
+  assert.ok(!s.achDone.includes('landlord'));
+  // Two more airlines, each with its own stand.
+  const [, fra, ams] = [rv, ...rivalsInto(['FRA', 'AMS']).map((x, i) => Object.assign(x, { id: 10 + i }))];
+  s.rivals = [rv, fra, ams];
+  for (const x of [fra, ams]) { x.routes[0].standWish = { days: 14 }; game.stepTenants(); game.acceptTenant(s.tenants.requests.at(-1).id); }
+  assert.equal(s.tenants.leases.length, 3);
+  assert.equal(s.tenants.peakAirlines, 3);
+  assert.ok(s.achDone.includes('landlord'));
+  // The record stays after the leases end.
+  s.day += 30; game.stepTenants();
+  assert.equal(s.tenants.leases.length, 0);
+  assert.equal(s.tenants.peakAirlines, 3);
+});
+
+test('two stands held by one airline count as one airline', () => {
+  hub.levels.gates = 5;
+  game.setTenantStands('LHR', 3);
+  game.acceptTenant(request().id);
+  rv.routes.push({ hub: 'CDG', dest: 'LHR', type: 'kestrel', price: 1, service: 'balanced', cabin: 0, age: 0, lossDays: 0 });
+  rv.hubs.push({ id: 'AMS', level: 4 });
+  rv.routes[1].hub = 'AMS';
+  rv.routes[1].standWish = { days: 14 };
+  game.stepTenants();
+  assert.equal(game.acceptTenant(s.tenants.requests.at(-1).id), null);
+  assert.equal(s.tenants.leases.length, 2);
+  assert.equal(s.tenants.peakAirlines, 1);
+});
+
+test('a tenant pays only stand rent while a storm or strike closes the hub, and the panel says why', () => {
+  const l = lease(), rr = rv.routes[0];
+  s.events = [{ id: 1, type: 'storm', airport: 'LHR', start: 0, days: 1 }];
+  const charge = routeEconomy(s, rv, rr).tenant;
+  assert.equal(charge.landing, 0); assert.equal(charge.shops, 0);
+  near(charge.total, tenantRent(s, l));
+  assert.match(tenantClosure(s, l).text, /LHR is closed by a storm.*only stand rent is due today/);
+  game.closeTenantDay();
+  near(l.yesterday.total, charge.rent);
+  assert.deepEqual(l.yesterday.closed, { airport: 'LHR', type: 'storm' });
+  // The next day the airport is open again; the panel explains yesterday's drop.
+  s.day = 1;
+  assert.match(tenantClosure(s, l).text, /LHR was closed by a storm.*only stand rent was paid yesterday/);
+  game.closeTenantDay();
+  assert.equal(l.yesterday.closed, undefined);
+  assert.equal(tenantClosure(s, l), null);
+  // A strike shuts it the same way until it is settled.
+  s.events = [{ id: 2, type: 'strike', airport: 'LHR', start: 1, days: 2 }];
+  assert.match(tenantClosure(s, l).text, /ground crew strike/);
+  assert.equal(routeEconomy(s, rv, rr).tenant.landing, 0);
+  s.events[0].settled = true;
+  assert.equal(tenantClosure(s, l), null);
+  assert.ok(routeEconomy(s, rv, rr).tenant.landing > 0);
+});
+
+test('an old save without the new tenant fields loads with defaults', () => {
+  const l = lease();
+  game.evictTenant(l.id);
+  s.day += TENANT_EVICT_BAR_DAYS;
+  hub.levels.terminal = 4; planDay();
+  assert.equal(game.acceptTenant(s.tenants.requests.at(-1).id), null);
+  const old = JSON.parse(JSON.stringify(s));
+  delete old.tenants.barred; delete old.tenants.hosted; delete old.tenants.peakAirlines;
+  for (const x of old.tenants.leases) { delete x.yesterday; }
+  assert.equal(game.hydrate(old), true);
+  const t = game.state;
+  assert.deepEqual(t.tenants.barred, []);
+  assert.equal(t.tenants.hosted, 1, 'counts the leases it already has');
+  assert.equal(t.tenants.peakAirlines, 1);
+  assert.equal(tenantClosure(t, t.tenants.leases[0]), null);
+  t.goalsDone = t.goalsDone.filter((id) => id !== 'tenant1');
+  game.checkGoals();
+  assert.ok(t.goalsDone.includes('tenant1'));
+  // And it keeps playing through a day.
+  for (let i = 0; i < 300; i++) game.tick(5);
+  assert.ok(t.day >= 1);
 });

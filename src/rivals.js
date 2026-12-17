@@ -13,7 +13,7 @@ import { freightForecastFor, FREIGHT_SERVICES } from './cargo.js';
 import { planConnections } from './connections.js';
 import { partnerReservation, agreementActive, airlineKey } from './partnerships.js';
 import { TENANT_PRESSURE, TENANT_MIN_GAIN, TENANT_RETRY_DAYS, TENANT_RENEW_NOTICE, TENANT_EVENT_DAYS, TENANT_STEADY_DAYS,
-  tenantHubFor, tenantIncome, tenantDemand, tenantTurnaround, tenantLeaseFor, tenantRequestFor, standsOpen, tenancyOf } from './tenants.js';
+  tenantHubFor, tenantIncome, tenantDemand, tenantTurnaround, tenantLeaseFor, tenantRequestFor, standsOpen, tenancyOf, tenantPartner, tenantBarred } from './tenants.js';
 
 const BRANDS = [['Meridian Air', '#e86fa6'], ['Northwind', '#6fd3e8'], ['Crestline', '#a58cff'], ['Borealis', '#5b8def'], ['Sirocco', '#f08a5d'], ['Pacifica', '#c9dc6a']];
 const NEW_NAMES = ['Aurora Lines', 'Halcyon Air', 'Tradewind', 'Zephyr', 'Polaris', 'Solstice', 'Albion Sky', 'Cobalt Air', 'Vela', 'Harbour Air'];
@@ -204,7 +204,7 @@ function routeContext(s, rv, r, steady, tenant) {
     grounded:!steady && !!(closedBy(s,hubId) || closedBy(s,r.dest))};
 }
 
-// `tenant` is the stand rent, landing fees and shop share owed at your hub (null without a lease);
+// `tenant` is the stand rent (less the partner discount), landing fees and shop share owed at your hub (null without a lease);
 // it is inside `cost`, and closeTenantDay pays the player exactly this amount.
 export function routeEconomy(s, rv, r, {steady=false, context=null, tenant}={}) {
   const c=context || routeContext(s,rv,r,steady,tenant),{h,a,distance}=c,t=AIRCRAFT[r.type],policy=serviceOf(r),cabin=r.cabin || 0;
@@ -212,7 +212,7 @@ export function routeEconomy(s, rv, r, {steady=false, context=null, tenant}={}) 
   if(t.freighter) {
     const q=freightForecastFor(s,{...r,hub:c.hubId,km:distance},t,h,{rivalId:rv.id,reputation:.7+rv.rep*.006,closed:c.grounded,turnaround,
       flightCost:distance*t.burn*c.fuel+t.fee*AIRPORT_BY_ID[c.hubId].market.operating*role.handling,maintenance:t.price*.008*(1+(r.age || 0)/150)+(r.lease?.daily || 0)});
-    const charge=c.stand?tenantIncome(c.stand,r.type,{flights:q.flights,pax:0,grounded:c.grounded}):null;
+    const charge=c.stand?tenantIncome(c.stand,r.type,{flights:q.flights,pax:0,grounded:c.grounded},tenantPartner(s,rv)):null;
     if (charge) { q.cost+=charge.total; q.profit-=charge.total; }
     return {...q,pax:0,grounded:c.grounded,rent:r.lease?.daily || 0,tenant:charge,cargo:q.revenue,segments:{leisure:0,business:0,connecting:0,charter:0}};
   }
@@ -233,7 +233,7 @@ export function routeEconomy(s, rv, r, {steady=false, context=null, tenant}={}) 
   const cargo=legs*t.cargo*Math.min(1,freight)*distance*.25*(.5+a.size/10)*c.freight*(h.specialization==='cargo'?2:1);
   const revenue=legs*(load.eco+load.biz*(h.specialization==='premium'?3.6:3))*(60+.13*distance)*r.price + pax*AMENITY_INCOME[h.amenities || 0] + cargo;
   const rent=r.lease?.daily || 0;
-  const charge=c.stand?tenantIncome(c.stand,r.type,{flights:legs,pax:Math.round(pax),grounded:c.grounded}):null;
+  const charge=c.stand?tenantIncome(c.stand,r.type,{flights:legs,pax:Math.round(pax),grounded:c.grounded},tenantPartner(s,rv)):null;
   const cost=legs*(distance*t.burn*c.fuel+t.fee*AIRPORT_BY_ID[c.hubId].market.operating*role.handling)+t.price*.008*(1+(r.age || 0)/150)+rent+(charge?.total || 0);
   return {profit:Math.round(revenue-cost),revenue:Math.round(revenue),cost:Math.round(cost),pax:Math.round(pax),
     load:legs?pax/(legs*capacity):0,grounded:c.grounded,flights:legs,rent,tenant:charge,cargo:Math.round(cargo),segments:passengers.segments};
@@ -271,7 +271,7 @@ function quoteRoute(s, rv, hub, dest, war=false) {
   const fares=war?[.8]:rules(s).foresight===1?([1,4].includes(rv.style)?[.75,.8,.9,1]:[.8,.9,1,1.1,1.2,1.3]):[preferred-.1,preferred,preferred+.1].map((n)=>Math.round(n*100)/100);
   const types=AIRCRAFT_LIST.filter((t)=>t.cls<=hub.level && t.range>=km(hub.id,dest) && (!t.freighter || (!war && hub.cargo>0)));
   const contexts=candidateFares(rv,fares).map((price)=>({price,now:routeContext(s,rv,{hub:hub.id,dest,price},false),normal:routeContext(s,rv,{hub:hub.id,dest,price},true)}));
-  const stand=!war && standAvailable(s,dest);
+  const stand=!war && standAvailable(s,dest) && !tenantBarred(s,rv,dest);
   for (const t of types) {
     let chosen=null;
     for (const {price,now,normal} of (t.freighter?contexts.slice(0,1):contexts)) for (const service of (t.freighter?Object.keys(FREIGHT_SERVICES):Object.keys(SERVICES))) for (const cabin of (t.freighter?[0]:cabinChoices(rv,hub))) {
@@ -371,7 +371,7 @@ function askForStand(s, rv, rr, { days, gain }, renew = false) {
 function reviewStands(s, rv) {
   if (!s.tenants || rv.cash < reserve(s, rv)) return;
   for (const rr of rv.routes) {
-    if (rr.standWish || s.day < (rr.standAsked ?? -Infinity) + TENANT_RETRY_DAYS || !standAvailable(s, rr.dest)) continue;
+    if (rr.standWish || s.day < (rr.standAsked ?? -Infinity) + TENANT_RETRY_DAYS || !standAvailable(s, rr.dest) || tenantBarred(s, rv, rr.dest)) continue;
     if (tenantLeaseFor(s, rv, rr) || tenantRequestFor(s, rv, rr)) continue;
     const term = standTerm(s, rv, rr);
     if (term) askForStand(s, rv, rr, term);
@@ -383,7 +383,7 @@ function reviewStandLeases(s, rv, news) {
     const lease = tenantLeaseFor(s, rv, rr);
     if (!lease || lease.end - s.day > TENANT_RENEW_NOTICE || rr.standReviewed === lease.end || rr.standWish || tenantRequestFor(s, rv, rr)) continue;
     rr.standReviewed = lease.end;
-    const term = rv.cash >= reserve(s, rv) ? standTerm(s, rv, rr, lease.end) : null;
+    const term = rv.cash >= reserve(s, rv) && !tenantBarred(s, rv, rr.dest) ? standTerm(s, rv, rr, lease.end) : null;
     if (term) askForStand(s, rv, rr, term, true);
     else commercialNote(s, rv, `Will give up its stand at ${rr.dest} when the lease ends; rent and fees outweigh what it gains on ${origin(rv, rr)}–${rr.dest}`, news, rr.dest);
   }

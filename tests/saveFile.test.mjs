@@ -80,7 +80,7 @@ test('a save from before stands could be let to other airlines loads with the de
   game.state = null;
   assert.equal(game.load(), true);
   const t = game.state;
-  assert.deepEqual(t.tenants, { leases: [], requests: [], nextId: 1 });
+  assert.deepEqual(t.tenants, { leases: [], requests: [], nextId: 1, barred: [], hosted: 0, peakAirlines: 0 });
   assert.deepEqual(t.hubs[0].tenancy, { stands: 0, fee: 'standard', auto: false });
   assert.equal(t.today.tenants, 0);
   assert.equal(game.planeCap(t.hubs[0]), game.standCap(t.hubs[0]));
