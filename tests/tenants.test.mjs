@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { AIRCRAFT, AMENITY_INCOME, GOALS, ACHIEVEMENTS } from '../src/data/catalog.js';
 import { AIRPORT_BY_ID } from '../src/data/airports.js';
 import { routeEconomy, stepRivals, removeRival, competition, standGain, standTerm } from '../src/rivals.js';
-import { tenantIncome, TENANT_RENT, tenantTurnaround } from '../src/tenants.js';
+import { tenantIncome, TENANT_RENT, TENANT_MIN_GAIN, tenantTurnaround } from '../src/tenants.js';
 
 const store = {};
 globalThis.localStorage = { getItem: (k) => store[k] ?? null, setItem: (k, v) => { store[k] = String(v); }, removeItem: (k) => { delete store[k]; } };
@@ -165,6 +165,29 @@ test('a stand that pays only during an event is wanted for 14 days, a steady one
   assert.equal(standTerm(s, vie, rr).days, 14);
   hub.levels.terminal = 4;
   assert.equal(standTerm(s, vie, rr).days, 30);
+});
+
+test('an event gain is weighed over the whole 14-day term, from a lease’s end for a renewal', () => {
+  const [vie] = rivalsInto(['VIE']), rr = vie.routes[0];
+  game.setTenantStands('LHR', 1);
+  hub.levels.terminal = 2;
+  // The last day of a short festival pays today, but not over the 13 days after it.
+  s.day = 2; s.events = [{ type: 'festival', airport: 'LHR', mult: 2.2, start: 0, days: 3 }];
+  assert.ok(standGain(s, vie, rr, false) >= TENANT_MIN_GAIN, 'today alone would pay');
+  assert.equal(standTerm(s, vie, rr), null);
+  // A long festival pays for a term starting now, not for a renewal that starts after it ends.
+  s.events = [{ type: 'festival', airport: 'LHR', mult: 1.6, start: 0, days: 10 }];
+  assert.equal(standTerm(s, vie, rr).days, 14);
+  assert.equal(standTerm(s, vie, rr, 10), null);
+  // So a lease ending with the festival is given up rather than renewed.
+  rv = vie; s.tenants.leases = []; hub.tenancy.auto = true;
+  request(14);
+  const lease = s.tenants.leases[0];
+  lease.end = 10; s.day = 8;
+  planDay();
+  assert.equal(s.tenants.requests.length, 0);
+  assert.equal(lease.end, 10);
+  assert.ok(noted(vie, /Will give up its stand at LHR/));
 });
 
 test('high fees get fewer takers than low fees', () => {

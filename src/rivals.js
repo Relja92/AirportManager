@@ -347,13 +347,19 @@ const standAvailable = (s, hubId) => tenancyOf(s.hubs?.find((h) => h.id === hubI
 export function standGain(s, rv, rr, steady = true) {
   return routeEconomy(s, rv, rr, { steady, tenant: true }).profit - routeEconomy(s, rv, rr, { steady, tenant: false }).profit;
 }
-// 30 days when the stand pays steadily, 14 when only an event at either end makes it pay, else null.
-export function standTerm(s, rv, rr) {
+// 30 days when the stand pays steadily, 14 when an event at either end makes it pay over the
+// whole term, else null. `start` is the first day the term would cover (a lease's end for a renewal).
+// Like quoteRoute, today's gain counts only for the event days inside the term; the rest earn the steady gain.
+export function standTerm(s, rv, rr, start = s.day) {
   const steady = standGain(s, rv, rr, true);
   if (steady >= TENANT_MIN_GAIN) return { days: TENANT_STEADY_DAYS, gain: steady };
   if (eventDemand(s, origin(rv, rr), rr.dest) <= 1) return null;
-  const now = standGain(s, rv, rr, false);
-  return now >= TENANT_MIN_GAIN ? { days: TENANT_EVENT_DAYS, gain: now } : null;
+  const days = TENANT_EVENT_DAYS, end = start + days;
+  const boostDays = Math.max(0, ...s.events.filter((e) => (e.airport === rr.dest || e.airport === origin(rv, rr)) && e.start <= s.day && e.start + e.days > s.day)
+    .map((e) => Math.min(end, e.start + e.days) - Math.max(start, e.start)));
+  if (!boostDays) return null;
+  const gain = (standGain(s, rv, rr, false) * boostDays + steady * (days - boostDays)) / days;
+  return gain >= TENANT_MIN_GAIN ? { days, gain } : null;
 }
 function askForStand(s, rv, rr, { days, gain }, renew = false) {
   rr.standWish = { days, renew };
@@ -377,7 +383,7 @@ function reviewStandLeases(s, rv, news) {
     const lease = tenantLeaseFor(s, rv, rr);
     if (!lease || lease.end - s.day > TENANT_RENEW_NOTICE || rr.standReviewed === lease.end || rr.standWish || tenantRequestFor(s, rv, rr)) continue;
     rr.standReviewed = lease.end;
-    const term = rv.cash >= reserve(s, rv) ? standTerm(s, rv, rr) : null;
+    const term = rv.cash >= reserve(s, rv) ? standTerm(s, rv, rr, lease.end) : null;
     if (term) askForStand(s, rv, rr, term, true);
     else commercialNote(s, rv, `Will give up its stand at ${rr.dest} when the lease ends; rent and fees outweigh what it gains on ${origin(rv, rr)}–${rr.dest}`, news, rr.dest);
   }
