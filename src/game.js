@@ -838,7 +838,7 @@ export const game = {
         aircraftCost = choice.mode === 'lease' ? (this.leaseQuote(type.id, hubId, choice.days ?? 14).fee || 0) : this.planePrice(type.id, choice.mode === 'used');
         if (choice.mode === 'lease') why ||= this.leaseQuote(type.id, hubId, choice.days ?? 14).why;
         age = choice.mode === 'used' ? USED.age : 0;
-        if (this.planesAt(hubId).length >= this.planeCap(hub)) why ||= 'No free gates — upgrade gates or use a parked aircraft';
+        if (this.planesAt(hubId).length >= this.planeCap(hub)) why ||= `No free gates${this.letNote(hubId)} — upgrade gates or use a parked aircraft`;
       }
     } else if (choice.mode !== 'none') why ||= 'Choose an aircraft';
     if(type?.freighter && hub.levels.cargo<1)why ||= 'Build a cargo terminal at this hub first';
@@ -913,7 +913,7 @@ export const game = {
     const type = AIRCRAFT[typeId];
     if(type.freighter && hub.levels.cargo<1)return 'Build a cargo terminal at this hub first';
     if (type.cls > hub.levels.runway) return `Needs runway level ${type.cls}`;
-    if (this.planesAt(hub.id).length >= this.planeCap(hub)) return 'No free gates — upgrade gates';
+    if (this.planesAt(hub.id).length >= this.planeCap(hub)) return `No free gates${this.letNote(hub.id)} — upgrade gates`;
     if (s.money < this.planePrice(typeId, used)) return 'Not enough cash';
     return null;
   },

@@ -3,6 +3,7 @@ import { CAMPAIGNS } from './campaigns.js';
 import { AIRPORT_BY_ID } from './data/airports.js';
 import { fleetMatches } from './aircraftManagement.js';
 import { fmtMoney, fmtSigned, fmtDate } from './game.js';
+import { tenantEstimate, tenantDaysLeft, TENANT_REQUEST_WARN_DAYS, TENANT_LEASE_WARN_DAYS } from './tenants.js';
 
 export const ATTENTION_GROUPS = [
   { id: 'campaigns', label: 'Campaign chapter ready', view: 'campaigns' },
@@ -18,8 +19,31 @@ export const ATTENTION_GROUPS = [
   { id: 'leases', label: 'Leases ending soon', view: 'aircraft', filter: 'leases' },
   { id: 'returns', label: 'Returns awaiting action', view: 'aircraft', filter: 'returns' },
   { id: 'partnerships', label: 'Partnerships to review', view: 'partnerships' },
+  { id: 'tenants', label: 'Stands to review', view: 'tenants' },
   { id: 'contracts', label: 'Contracts due soon', view: 'contracts' },
 ];
+
+// Attention items: requests about to expire unanswered, and leases about to end. Each links to the hub.
+export function tenantAttention(s, hubId = 'all') {
+  const alerts = [], inScope = (x) => hubId === 'all' || x.hub === hubId;
+  const when = (n) => n <= 0 ? 'today' : n === 1 ? 'tomorrow' : `in ${n} days`;
+  for (const q of (s.tenants?.requests || []).filter(inScope)) {
+    const left = q.expires - s.day;
+    if (left > TENANT_REQUEST_WARN_DAYS) continue;
+    const est = tenantEstimate(s, q);
+    alerts.push({ id: `tenant-request-${q.id}`, categories: ['tenants'], title: `${q.hub} · ${q.name} asks for a stand`,
+      detail: `The request expires ${when(left)}.${est ? ` It would pay about ${fmtMoney(est.total)} a day for ${q.days} days.` : ''} Accept or decline it in the hub’s Other airlines section.`,
+      target: { kind: 'hub', id: q.hub }, tone: 'amber', priority: 3 });
+  }
+  for (const l of (s.tenants?.leases || []).filter(inScope)) {
+    const left = tenantDaysLeft(s, l);
+    if (left > TENANT_LEASE_WARN_DAYS) continue;
+    alerts.push({ id: `tenant-lease-${l.id}`, categories: ['tenants'], title: `${l.hub} · ${l.name}’s stand lease ends ${when(left)}`,
+      detail: `${l.yesterday ? `It paid ${fmtMoney(l.yesterday.total)} yesterday. ` : ''}The stand goes back on offer when the lease ends; plan your own aircraft or keep it offered.`,
+      target: { kind: 'hub', id: l.hub }, tone: 'amber', priority: 4 });
+  }
+  return alerts;
+}
 
 export const contractDueSoon = (c, day) => c.due != null && !c.finished && c.done < c.amount && c.due >= day && c.due <= day + 3;
 
@@ -79,6 +103,7 @@ export function operationsAttention(game, hub = 'all') {
     const detail=[status.atRisk?`${Math.floor(status.atRisk)} passengers are at risk of missing the onward flight.`:'',status.expiring?'Agreement ends within three days. Review renewal terms.':'',status.active && status.reason?`${status.reason}. Review shared routes.`:''].filter(Boolean).join(' ');
     alerts.push({id:`partnership-${a.id}`,categories:['partnerships'],title:`${a.name} partnership`,detail,target:{kind:'partnership',id:a.id},tone:status.atRisk?'bad':'amber',priority:status.atRisk?1:3});
   }
+  alerts.push(...tenantAttention(s, hub));
   alerts.sort((a, b) => a.priority - b.priority || a.title.localeCompare(b.title));
   const groups = ATTENTION_GROUPS.map((g) => ({ ...g, count: alerts.filter((a) => a.categories.includes(g.id)).length }));
   return { alerts, groups };
@@ -94,9 +119,10 @@ export function resolveAlertTarget(game, entry) {
     : kind === 'contract' ? game.state.contracts.some((c) => c.id === id)
       : kind === 'partnership' ? game.agreement(+id)
       : kind === 'airport' ? AIRPORT_BY_ID[id]
+      : kind === 'hub' ? game.hub(id)
         : kind === 'page' ? ['finance', 'contracts', 'calendar', 'rivals', 'goals'].includes(id) : false;
   return exists ? { kind, id } : null;
 }
 
-export const alertTargetLabel = (target) => ({ campaign:'Review campaign', project:'Review project', plane: 'View aircraft', route: 'View route', contract: 'View contract', partnership: 'Review partnership', airport: 'View airport',
+export const alertTargetLabel = (target) => ({ campaign:'Review campaign', project:'Review project', plane: 'View aircraft', route: 'View route', contract: 'View contract', partnership: 'Review partnership', airport: 'View airport', hub: 'Review stands',
   page: ({ finance: 'View finances', contracts: 'View contracts', calendar: 'View calendar', rivals: 'View rivals', goals:'View goals & campaigns' })[target?.id] })[target?.kind] || 'View details';

@@ -196,3 +196,16 @@
     }
   }
 }
+
+/* Other airlines in the hub panel, airport income on Finance and stands on the rivals page. */
+@media (max-width: 760px) {
+  .mobile-game .tenant-card .row { flex-wrap: wrap; }
+  .mobile-game .tenant-card select { max-width: 100%; flex: 1 1 160px; min-height: 44px; }
+  .mobile-game .tenant-stepper .btn, .mobile-game .tenant-row .btn-row .btn { min-height: 44px; min-width: 44px; }
+  .mobile-game .tenant-row .btn-row .btn { flex: 1 1 0; }
+  .mobile-game .tenant-overlaps .chip { min-height: 36px; }
+  .mobile-game .tenant-income-split { flex-direction: column; gap: 2px; }
+  .mobile-game .tenant-income-row .linkish, .mobile-game .rival-stands .linkish { min-height: 44px; }
+  .mobile-game .rival-stands .kv { flex-wrap: wrap; }
+}
+
