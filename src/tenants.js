@@ -2,8 +2,9 @@
 // a hub without a lease keep landing for free. No DOM in here.
 import { AIRPORT_BY_ID } from './data/airports.js';
 import { AIRCRAFT, AMENITY_INCOME } from './data/catalog.js';
-import { airlineKey } from './partnerships.js';
+import { airlineKey, agreementActive } from './partnerships.js';
 import { routeEconomy, marketOverlap } from './rivals.js';
+import { closedBy } from './events.js';
 
 export const TENANT_FEES = {
   low: { name: 'Low', rate: 0.7 },
@@ -30,6 +31,13 @@ export const TENANT_MIN_GAIN = 2000;
 export const TENANT_RETRY_DAYS = 14;
 export const TENANT_RENEW_NOTICE = 3;
 export const [TENANT_EVENT_DAYS, TENANT_STEADY_DAYS] = TENANT_TERMS;
+// Ending a lease early: the player pays the rival this many days of the lease's stand rent and
+// loses a little reputation, and the airline asks for no stand at that hub for a while.
+export const TENANT_EVICT_DAYS = 5;
+export const TENANT_EVICT_REP = -1;
+export const TENANT_EVICT_BAR_DAYS = 14;
+// An airline with an active interline agreement with you pays this much less stand rent.
+export const TENANT_PARTNER_DISCOUNT = 0.2;
 
 const freshTenancy = () => ({ stands: 0, fee: 'standard', auto: false });
 
@@ -46,16 +54,26 @@ export function standsOpen(s, hubId) {
   return Math.max(0, tenancyOf(hub).stands - letStands(s, hubId) - tenantRequestsAt(s, hubId).filter((q) => !q.renew).length);
 }
 
+// Whether a rival has an active interline agreement with you (the latest one for this airline).
+export function tenantPartner(s, rv) {
+  if (!rv) return false;
+  const key = airlineKey(rv);
+  const a = (s.partnerships?.agreements || []).filter((x) => x.rivalId === rv.id && x.airlineKey === key).at(-1);
+  return !!a && agreementActive(s, a);
+}
+
 // One day of airport income from a tenant's route. `day` holds the `flights`, `pax`
 // and `grounded` values routeEconomy works out for the rival route. routeEconomy books
 // this same amount as the tenant's cost, so the player is paid what the rival is charged.
-export function tenantIncome(hub, typeId, day) {
+// A grounded day (either end closed by a storm or strike) pays stand rent only.
+// `partner` takes TENANT_PARTNER_DISCOUNT off the rent; `discount` is the amount let off.
+export function tenantIncome(hub, typeId, day, partner = false) {
   const type = AIRCRAFT[typeId], price = type.fee * AIRPORT_BY_ID[hub.id].market.operating * tenantFee(hub);
-  const rent = TENANT_RENT * price;
+  const full = TENANT_RENT * price, discount = partner ? full * TENANT_PARTNER_DISCOUNT : 0, rent = full - discount;
   const flying = !day.grounded;
   const landing = flying ? ((day.flights || 0) / 2) * price : 0;
   const shops = flying ? ((day.pax || 0) / 2) * AMENITY_INCOME[hub.levels?.amenities || 0] * TENANT_SHOP_SHARE : 0;
-  return { rent, landing, shops, total: rent + landing + shops };
+  return { rent, landing, shops, total: rent + landing + shops, discount };
 }
 // Demand multiplier and average turnaround of a route holding a stand at `hub` (one end of the route).
 export const tenantDemand = (hub) => 1 + TENANT_TERMINAL_DEMAND * ((hub.levels?.terminal || 1) - 1);
@@ -80,6 +98,31 @@ export function tenantHubFor(s, rv, rr, tenant) {
   const hub = s.hubs?.find((h) => h.id === rr.dest);
   if (!hub) return null;
   return tenant === true || tenantLeaseFor(s, rv, rr) ? hub : null;
+}
+
+// An airline that was evicted from a hub stays away until its bar runs out.
+export function tenantBarred(s, rv, hubId) {
+  const key = airlineKey(rv);
+  return (s.tenants?.barred || []).some((b) => b.hub === hubId && b.rivalId === rv.id && b.airlineKey === key && s.day < b.until);
+}
+// Stand rent alone for a lease, at today's fee level and partner terms. Traffic doesn't change it.
+export function tenantRent(s, lease) {
+  const hub = s.hubs.find((h) => h.id === lease.hub);
+  if (!hub) return 0;
+  const rv = s.rivals.find((r) => r.id === lease.rivalId);
+  const partner = !!rv && airlineKey(rv) === lease.airlineKey && tenantPartner(s, rv);
+  return tenantIncome(hub, lease.type, { grounded: true }, partner).rent;
+}
+// Different airlines holding a stand at any of your hubs right now.
+const airlinesHosted = (s) => new Set((s.tenants?.leases || []).map((l) => l.airlineKey)).size;
+
+const CLOSURE = { storm: 'a storm', strike: 'a ground crew strike' };
+// Why a lease pays only stand rent: an airport at either end of its route closed by a storm or
+// strike, today or on the closed day. Null when nothing is closed.
+export function tenantClosure(s, lease) {
+  const now = closedBy(s, lease.hub) || closedBy(s, lease.from);
+  const c = now ? { when: 'today', airport: now.airport, type: now.type } : lease.yesterday?.closed ? { when: 'yesterday', ...lease.yesterday.closed } : null;
+  return c && { ...c, text: `${c.airport} ${c.when === 'today' ? 'is' : 'was'} closed by ${CLOSURE[c.type] || 'a closure'}, so no flights landed: only stand rent ${c.when === 'today' ? 'is due today' : 'was paid yesterday'}` };
 }
 
 // ---------- read-only views for the interface (pure, testable under Node) ----------
@@ -138,7 +181,10 @@ export const tenantActions = {
   migrateTenants() {
     const s = this.state;
     s.tenants ??= {};
-    s.tenants.leases ??= []; s.tenants.requests ??= []; s.tenants.nextId ??= 1;
+    s.tenants.leases ??= []; s.tenants.requests ??= []; s.tenants.nextId ??= 1; s.tenants.barred ??= [];
+    // For goals: leases ever started, and the most airlines hosted at once. Old saves count their current leases.
+    s.tenants.hosted ??= s.tenants.leases.length;
+    s.tenants.peakAirlines ??= airlinesHosted(s);
     for (const h of s.hubs) {
       const t = { ...freshTenancy(), ...h.tenancy };
       if (!TENANT_FEES[t.fee]) t.fee = 'standard';
@@ -224,6 +270,8 @@ export const tenantActions = {
     const lease = { id: q.id, hub: q.hub, rivalId: q.rivalId, airlineKey: q.airlineKey, name: q.name, from: q.from, type: q.type,
       days: q.days, start: s.day, end: s.day + q.days, yesterday: null, earned: 0 };
     s.tenants.leases.push(lease);
+    s.tenants.hosted = (s.tenants.hosted || 0) + 1;
+    s.tenants.peakAirlines = Math.max(s.tenants.peakAirlines || 0, airlinesHosted(s));
     this.emit('toast', { text: `${q.name} now rents a stand at ${q.hub} for ${q.days} days`, kind: 'good', sound: quiet ? undefined : 'buy', at: q.hub, target: { kind: 'hub', id: q.hub } });
     if (!quiet) this.changed(); else this._rev++;
     return null;
@@ -250,6 +298,31 @@ export const tenantActions = {
     this._rev++;
     this.emit('toast', { text: `${lease.name}’s stand lease at ${lease.hub} ended: ${reason}. The stand is back on offer`, kind, at: lease.hub, target: { kind: 'hub', id: lease.hub } });
   },
+  // Ending a lease early: what it costs and why it can't be done now.
+  evictQuote(id) {
+    const s = this.state, lease = s.tenants?.leases.find((l) => l.id === id);
+    if (!lease) return { why: 'That lease has already ended' };
+    const rent = tenantRent(s, lease), cost = rent * TENANT_EVICT_DAYS;
+    const why = s.money < cost ? 'Not enough cash' : null;
+    return { lease, rent, cost, days: TENANT_EVICT_DAYS, rep: TENANT_EVICT_REP, bar: TENANT_EVICT_BAR_DAYS, partner: tenantPartner(s, this.tenantRival(lease)), why };
+  },
+  // Pays the rival the stand rent for TENANT_EVICT_DAYS, costs reputation, frees the stand at
+  // once and keeps the airline from asking for a stand at that hub for TENANT_EVICT_BAR_DAYS.
+  evictTenant(id) {
+    const q = this.evictQuote(id);
+    if (q.why) return q.why;
+    const s = this.state, { lease, cost } = q, rv = this.tenantRival(lease);
+    s.money -= cost; s.today.cost += cost;
+    if (rv) rv.cash += cost;
+    this.bumpRep(TENANT_EVICT_REP);
+    s.tenants.barred = s.tenants.barred.filter((b) => !(b.hub === lease.hub && b.rivalId === lease.rivalId && b.airlineKey === lease.airlineKey));
+    s.tenants.barred.push({ hub: lease.hub, rivalId: lease.rivalId, airlineKey: lease.airlineKey, name: lease.name, until: s.day + TENANT_EVICT_BAR_DAYS });
+    // Its other requests at this hub go too, renewals included.
+    s.tenants.requests = s.tenants.requests.filter((x) => !(x.hub === lease.hub && x.rivalId === lease.rivalId && x.airlineKey === lease.airlineKey));
+    this.endTenantLease(lease, `you ended it early and paid ${lease.name} $${Math.round(cost).toLocaleString()}`, '');
+    this.changed();
+    return null;
+  },
   // Taking an airline over ends its leases and requests at once.
   endTenantsOf(rv, reason) {
     const s = this.state, key = airlineKey(rv);
@@ -260,6 +333,7 @@ export const tenantActions = {
   // Leases and requests whose airline or route is gone, or whose time is up.
   reviewTenants() {
     const s = this.state;
+    s.tenants.barred = s.tenants.barred.filter((b) => s.day < b.until);
     for (const l of [...s.tenants.leases]) {
       if (!this.hub(l.hub)) s.tenants.leases = s.tenants.leases.filter((x) => x !== l);
       else if (!this.tenantRival(l)) this.endTenantLease(l, `${l.name} has closed down`);
@@ -285,7 +359,7 @@ export const tenantActions = {
       const rv = this.tenantRival(lease), rr = this.tenantRoute(lease), hub = this.hub(lease.hub);
       if (!rr || !hub) continue;
       // The charge routeEconomy books for the rival route is what the player is paid.
-      const income = routeEconomy(s, rv, rr).tenant;
+      const economy = routeEconomy(s, rv, rr), income = economy.tenant;
       if (!income) continue;
       s.money += income.total;
       s.today.rev += income.total;
@@ -293,7 +367,9 @@ export const tenantActions = {
       // Per-hub breakdown for the Finance page; copied to s.yesterday with the rest of the ledger.
       const byHub = (s.today.tenantHubs ||= {});
       addIncome(byHub[lease.hub] ||= emptyIncome(), income);
-      lease.yesterday = { rent: income.rent, landing: income.landing, shops: income.shops, total: income.total };
+      const shut = economy.grounded && (closedBy(s, lease.hub) || closedBy(s, lease.from));
+      lease.yesterday = { rent: income.rent, landing: income.landing, shops: income.shops, total: income.total, discount: income.discount || 0,
+        ...(shut ? { closed: { airport: shut.airport, type: shut.type } } : {}) };
       lease.earned = (lease.earned || 0) + income.total;
       rr.tenantDay = (rr.tenantDay || 0) + income.total;
     }
@@ -311,6 +387,7 @@ export const tenantActions = {
         delete rr.standWish;
         const hub = this.hub(rr.dest);
         if (!hub || tenantRequestFor(s, rv, rr)) continue;
+        if (!wish.renew && tenantBarred(s, rv, hub.id)) continue;
         const lease = tenantLeaseFor(s, rv, rr), renew = wish.renew && lease ? lease.id : null;
         if (!renew && (lease || standsOpen(s, hub.id) <= 0)) continue;
         const q = { id: s.tenants.nextId++, hub: hub.id, rivalId: rv.id, airlineKey: airlineKey(rv), name: rv.name, from: rr.hub, type: rr.type,
