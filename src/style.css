@@ -724,6 +724,13 @@ button.hud-goal:hover .hud-goal-text, button.hud-goal.on .hud-goal-text { color:
 .rrow .ops-add { margin-top: 8px; }
 .hubsum .row { font-size: 13px; gap: 8px; }
 .hubsum b { font-weight: 600; }
+/* stands let to other airlines, in the hub panel */
+.tenant-card .row { gap: 8px; margin: 4px 0; }
+.tenant-card select { max-width: 60%; }
+.tenant-stepper { display: inline-flex; align-items: center; gap: 8px; }
+.tenant-stepper b { min-width: 2ch; text-align: center; color: var(--text); }
+.tenant-row { border-top: 1px solid var(--line); padding: 6px 0; }
+.tenant-row .btn-row { margin: 4px 0 0; }
 .item.parked { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; border-style: dashed; }
 .chips.tight { margin: 2px 0 8px; }
 #panel .ops-hand, #card .ops-hand { position: static; margin: 0 0 8px; }

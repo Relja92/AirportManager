@@ -21,6 +21,7 @@ import { companyActions } from './company.js';
 import { worldActions } from './worldCoverage.js';
 import { cargoActions, freightService, freightHold } from './cargo.js';
 import { partnershipActions } from './partnerships.js';
+import { tenantActions, letStands } from './tenants.js';
 import { ensureTutorial } from './tutorial.js';
 
 const LOG_MAX = 60;
@@ -94,12 +95,12 @@ function mulberry(seed) {
   };
 }
 
-const freshLedger = () => ({ rev: 0, cost: 0, fuel: 0, cargo: 0, leases: 0, specialization: 0, recovery: 0 });
+const freshLedger = () => ({ rev: 0, cost: 0, fuel: 0, cargo: 0, leases: 0, specialization: 0, recovery: 0, tenants: 0 });
 const freshRouteStats = () => ({ rev: 0, cost: 0, pax: 0, seats: 0, flights: 0, passengers: emptyPassengers() });
 function makeHub(id, over = {}) {
   const levels = {};
   for (const k of UPGRADE_KEYS) levels[k] = UPGRADES[k].start;
-  return { id, levels: { ...levels, ...over }, specialization: 'general', specializationUntil: 0 };
+  return { id, levels: { ...levels, ...over }, specialization: 'general', specializationUntil: 0, tenancy: { stands: 0, fee: 'standard', auto: false } };
 }
 
 const listeners = {};
@@ -111,6 +112,7 @@ export const game = {
   ...disruptionActions,
   ...connectionActions,
   ...partnershipActions,
+  ...tenantActions,
   ...cargoActions,
   ...projectActions,
   ...campaignActions,
@@ -169,6 +171,7 @@ export const game = {
     this.migrateCampaigns();
     this.migrateCargo();
     this.migratePartnerships();
+    this.migrateTenants();
     this.migrateConnections();
     this.migrateCompany(true);
     ensureTutorial(s);
@@ -238,6 +241,7 @@ export const game = {
       this.migrateCampaigns();
       this.migrateCargo();
       this.migratePartnerships();
+      this.migrateTenants();
       this.migrateConnections();
       this.migrateCompany();
       ensureTutorial(s);
@@ -376,7 +380,9 @@ export const game = {
   planesAt(hubId) { return this.state.planes.filter((p) => p.hub === hubId); },
   routesAt(hubId) { return this.state.routes.filter((r) => r.hub === hubId); },
   routeCap(hub) { return ROUTE_CAP[hub.levels.terminal]+projectEffects(hub).routes; },
-  planeCap(hub) { return PLANE_CAP[hub.levels.gates]+projectEffects(hub).gates; },
+  // Physical gates, and the ones left for your own aircraft once stands let to other airlines are taken out.
+  standCap(hub) { return PLANE_CAP[hub.levels.gates]+projectEffects(hub).gates; },
+  planeCap(hub) { return this.standCap(hub) - letStands(this.state, hub.id); },
   maxRange(hub) {
     return Math.max(...AIRCRAFT_LIST.filter((a) => a.cls <= hub.levels.runway).map((a) => a.range));
   },
@@ -1322,6 +1328,7 @@ export const game = {
     const base = rv.hub, name = rv.name;
     const hubs = rv.hubs.map((h) => ({ ...h })), routes = rv.routes.map((r) => ({ ...r }));
     const fleetValue = routes.reduce((n, r) => n + rivalAircraftValue(r), 0);
+    this.endTenantsOf(rv, `you took ${name} over`);
     s.money -= cost; s.invested += Math.max(0, cost - fleetValue);
     removeRival(s, rv);
     for (const h of hubs) if (!this.isHub(h.id)) s.hubs.push({...makeHub(h.id,rivalHubLevels(h)),specialization:h.specialization || 'general',specializationUntil:h.specializationUntil || 0});
@@ -1577,6 +1584,7 @@ export const game = {
     const s = this.state;
     const rand = () => this.rand();
     for (const n of stepRivals(s, rand)) this.emit('toast', { kind: 'bad', ...n });
+    this.stepTenants();
     this.stepFuel();
     scheduleEvents(s, rand, this);
     this.stepContracts();

@@ -12,6 +12,7 @@ import { routeMarket } from './data/markets.js';
 import { freightForecastFor, FREIGHT_SERVICES } from './cargo.js';
 import { planConnections } from './connections.js';
 import { partnerReservation, agreementActive, airlineKey } from './partnerships.js';
+import { chargeTenant } from './tenants.js';
 
 const BRANDS = [['Meridian Air', '#e86fa6'], ['Northwind', '#6fd3e8'], ['Crestline', '#a58cff'], ['Borealis', '#5b8def'], ['Sirocco', '#f08a5d'], ['Pacifica', '#c9dc6a']];
 const NEW_NAMES = ['Aurora Lines', 'Halcyon Air', 'Tradewind', 'Zephyr', 'Polaris', 'Solstice', 'Albion Sky', 'Cobalt Air', 'Vela', 'Harbour Air'];
@@ -558,6 +559,9 @@ function runRivalDay(s, rand) {
         result.profit+=result.rent-rent;result.cost+=rent-result.rent;result.rent=rent;
         rr.lease.billedUntil=Math.max(rr.lease.billedUntil,until);
       }
+      // Stand rent, landing fees and shop income at a player hub where this route holds a lease.
+      const tenancy=chargeTenant(s,rv,rr,result);
+      result.profit-=tenancy;result.cost+=tenancy;
       const partner=rr.partnerDay || {rev:0,cost:0,pax:0};
       rr.age++; Object.assign(rr, result,{profit:result.profit+partner.rev-partner.cost,revenue:result.revenue+partner.rev,cost:result.cost+partner.cost,pax:result.pax+partner.pax});
       delete rr.partnerDay;

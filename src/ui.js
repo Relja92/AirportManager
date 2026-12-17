@@ -23,6 +23,7 @@ import { BRAND_COLORS, companyColor, planeRegistration, companyEventTarget } fro
 import { FREIGHT_SERVICES, freightService, freightHold } from './cargo.js';
 import { PARTNERSHIP_TERMS, PARTNERSHIP_DAYS, agreementActive } from './partnerships.js';
 import { rivalLeaseCommitment } from './rivalCommercial.js';
+import { TENANT_FEES, tenantDaysLeft } from './tenants.js';
 import { MARKET_PROFILES } from './data/markets.js';
 import { WORLD_MILESTONES, CONTINENT_BONUS, milestoneName } from './worldCoverage.js';
 import { PASSENGERS, PASSENGER_KEYS, passengerTotal } from './passengers.js';
@@ -520,6 +521,31 @@ export function createUI(map, view) {
       <div class="btn-row"><button class="btn ghost" data-act="specialization-open" data-arg="${q.hub.id}">Back</button><button class="btn" data-act="specialization-apply" ${q.why ? 'disabled' : ''}>Choose ${q.profile.name}</button></div>`);
   }
 
+  // Gates let to other airlines, added to a gate counter: '5 / 7 gates · 2 let'.
+  const letNote = (hub) => { const n = game.letStands(hub.id); return n ? ` · ${n} let` : ''; };
+  // Stands offered to rival airlines that fly into this hub, their requests and current tenants.
+  function tenantCard(hub) {
+    const s = game.state, t = hub.tenancy, leases = game.tenantLeases(hub.id), requests = game.tenantRequests(hub.id);
+    const fewer = game.whyNotTenantStands(hub.id, t.stands - 1), more = game.whyNotTenantStands(hub.id, t.stands + 1);
+    const flying = s.rivals.filter((rv) => rv.hub && rv.routes.some((r) => r.dest === hub.id));
+    const request = (q) => {
+      const why = game.whyNotAcceptTenant(q.id), left = Math.max(0, q.expires - s.day);
+      return `<div class="tenant-row"><div class="row"><b>${esc(q.name)}</b><span class="sub">${q.days} days · answer within ${plural(left, 'day')}</span></div>
+        <div class="sub">${AIRCRAFT[q.type].name} · ${q.from} → ${q.hub}</div>
+        ${why ? `<div class="why amber">${esc(why)}</div>` : ''}
+        <div class="btn-row"><button class="btn small" data-act="tenant-accept" data-arg="${q.id}" ${why ? `disabled data-tip="${esc(why)}"` : ''}>Accept</button><button class="btn ghost small" data-act="tenant-decline" data-arg="${q.id}">Decline</button></div></div>`;
+    };
+    const lease = (l) => `<div class="tenant-row"><div class="row"><b>${esc(l.name)}</b><span class="sub">${plural(tenantDaysLeft(s, l), 'day')} left</span></div>
+      <div class="row"><span class="sub">${AIRCRAFT[l.type].name} · ${l.from} → ${l.hub}</span><span class="mono ${l.yesterday ? 'good' : 'sub'}" data-tip="Yesterday: stand rent, landing fees and shop income">${l.yesterday ? fmtSigned(l.yesterday.total) : 'No income yet'}</span></div></div>`;
+    return `<div class="item tenant-card"><div class="section-label">Other airlines</div>
+      <p class="note">Rent spare gates to airlines that fly here. Tenants pay stand rent, landing fees and a share of shop income; airlines without a lease keep landing for free. A let stand is a gate your own aircraft can’t use.</p>
+      <div class="row"><span>Stands offered</span><span class="tenant-stepper"><button class="btn ghost small" data-act="tenant-stands" data-arg="${hub.id}:${t.stands - 1}" aria-label="Offer one stand fewer" ${fewer ? `disabled data-tip="${esc(fewer)}"` : ''}>−</button><b class="mono">${t.stands}</b><button class="btn ghost small" data-act="tenant-stands" data-arg="${hub.id}:${t.stands + 1}" aria-label="Offer one more stand" ${more ? `disabled data-tip="${esc(more)}"` : ''}>+</button></span></div>
+      <div class="row"><label for="tenant-fee-${hub.id}">Fee level</label><select id="tenant-fee-${hub.id}" data-act="tenant-fee">${Object.entries(TENANT_FEES).map(([id, f]) => `<option value="${hub.id}:${id}" ${t.fee === id ? 'selected' : ''}>${f.name} · ${Math.round(f.rate * 100)}%</option>`).join('')}</select></div>
+      <div class="row"><span id="tenant-auto-${hub.id}">Accept requests automatically</span><button class="chip ${t.auto ? 'on' : ''}" role="switch" aria-checked="${t.auto}" aria-labelledby="tenant-auto-${hub.id}" data-act="tenant-auto" data-arg="${hub.id}">${t.auto ? 'On' : 'Off'}</button></div>
+      <div class="sub">${t.stands ? `${plural(leases.length, 'stand')} let · ${plural(Math.max(0, t.stands - leases.length), 'stand')} free` : 'No stands on offer.'} ${flying.length ? `${plural(flying.length, 'airline')} ${flying.length === 1 ? 'flies' : 'fly'} here.` : 'No other airline flies here yet.'}</div>
+      ${requests.length ? `<div class="section-label">Requests</div>${requests.map(request).join('')}` : ''}
+      ${leases.length ? `<div class="section-label">Tenants</div>${leases.map(lease).join('')}` : ''}</div>`;
+  }
   const projectTime = minutes => minutes>=1440 ? `${(minutes/1440).toFixed(minutes%1440?1:0)} day${minutes===1440?'':'s'}` : `${Math.max(0,Math.ceil(minutes/60))}h`;
   function projectSummary(h) {
     const sites=(h.projects || []).filter(p=>!['cancelled','removed'].includes(p.status)),pending=sites.find(p=>p.status==='awaiting'),building=sites.find(p=>p.status==='building');
@@ -706,7 +732,7 @@ export function createUI(map, view) {
       </div>`;
     }).join('');
     return `${hubChips(s)}<div class="item hubsum">
-        <div class="row"><span ${tipAttr('routesUsed')}><b>${routes.length}</b> / ${game.routeCap(hub)} routes</span><span ${tipAttr('gatesUsed')}><b>${planes.length}</b> / ${game.planeCap(hub)} gates</span><span class="mono ${signCls(profit)}" data-tip="Yesterday’s profit of this hub’s routes, after the upkeep of their aircraft.">${fmtSigned(profit)}</span></div>
+        <div class="row"><span ${tipAttr('routesUsed')}><b>${routes.length}</b> / ${game.routeCap(hub)} routes</span><span ${tipAttr('gatesUsed')}><b>${planes.length}</b> / ${game.planeCap(hub)} gates${letNote(hub)}</span><span class="mono ${signCls(profit)}" data-tip="Yesterday’s profit of this hub’s routes, after the upkeep of their aircraft.">${fmtSigned(profit)}</span></div>
         <div class="btn-row" style="margin-top:8px">
           <button class="btn small" data-act="page" data-arg="finder" data-tip="Every airport this hub can reach, ranked by what a route there would earn.">Find routes</button>
           <button class="btn ghost small" data-act="autofit" data-arg="${hub.id}" ${planes.length && routes.length ? '' : 'disabled'} data-tip="Works out the best route for each of this hub’s aircraft and shows you the plan before changing anything.">Auto-fit</button>
@@ -951,7 +977,7 @@ export function createUI(map, view) {
     }).join('');
     const today = game.routesAt(id).reduce((n, r) => n + r.today.flights, 0);
     const paxToday = game.routesAt(id).reduce((n, r) => n + r.today.pax, 0);
-    return `<span><b>${planes.length}</b> of ${game.planeCap(h)} stands taken</span>
+    return `<span><b>${planes.length}</b> of ${game.planeCap(h)} stands taken${letNote(h)}</span>
       <span><b>${planes.filter((p) => ['home', 'idle', 'repair'].includes(p.phase)).length}</b> on the ground now</span>
       <span><b>${today}</b> flights and <b>${paxToday.toLocaleString()}</b> passengers so far today</span>
       ${rows ? `<table class="deps"><tr><th>Aircraft</th><th>Type</th><th>To</th><th>Status</th><th>Yesterday</th></tr>${rows}</table>` : '<span>No aircraft are based here yet.</span>'}`;
@@ -1044,7 +1070,7 @@ export function createUI(map, view) {
       }).join('');
       return `<div class="ops-hub">
         <div class="row"><span class="name"><span class="code">${hub.id}</span> ${esc(a.city)} <span class="sub">${rankFor(hub.levels).name}</span></span>
-          <span class="sub nowrap"><span ${tipAttr('routesUsed')}>${routes.length}/${game.routeCap(hub)} routes</span> · <span ${tipAttr('gatesUsed')}>${planes.length}/${game.planeCap(hub)} gates</span> · <span class="mono ${signCls(profit)}">${fmtSigned(profit)}</span> yesterday
+          <span class="sub nowrap"><span ${tipAttr('routesUsed')}>${routes.length}/${game.routeCap(hub)} routes</span> · <span ${tipAttr('gatesUsed')}>${planes.length}/${game.planeCap(hub)} gates${letNote(hub)}</span> · <span class="mono ${signCls(profit)}">${fmtSigned(profit)}</span> yesterday
             <button class="btn ghost small" style="margin-left:8px" data-act="autofit" data-arg="${hub.id}" ${planes.length && routes.length ? '' : 'disabled'}>Auto-fit</button></span></div>
         ${parked.length || hand ? `<div class="ops-parked" data-drop-park="${hub.id}"><span class="sub" ${tipAttr('parked')}>Parked${parked.length ? '' : ': none'}</span>${parked.map(planeChip).join('')}</div>` : ''}
       </div>
@@ -1079,7 +1105,7 @@ export function createUI(map, view) {
   function fleetTab(s) {
     const hub = game.activeHub, planes = game.planesAt(hub.id);
     return `${hubChips(s)}<div class="item hubsum">
-      <div class="row"><span class="name">Fleet at ${hub.id}</span><span class="sub">${planes.length} / ${game.planeCap(hub)} gates</span></div>
+      <div class="row"><span class="name">Fleet at ${hub.id}</span><span class="sub">${planes.length} / ${game.planeCap(hub)} gates${letNote(hub)}</span></div>
       <button class="btn wide" style="margin-top:10px" data-act="page" data-arg="market">Buy or lease aircraft</button></div>
       ${fleetControls(planes, 'hub')}
       ${planes.filter(planeShown).map((p) => {
@@ -1119,7 +1145,7 @@ export function createUI(map, view) {
         ${whyUsed ? `<div class="why">${whyUsed}</div>` : ''}
       </div>`;
     }).join('');
-    return `${hubChips(s)}<div class="section-label"><span>Aircraft for ${hub.id}</span><span ${tipAttr('gatesUsed')}>${planes.length} / ${game.planeCap(hub)} gates${sale ? ' · <span class="good">sale: 20% off</span>' : ''}</span></div><div class="seg service-options" aria-label="Aircraft market">${[["passenger","Passenger"],["cargo","Freighters"]].map(([id,label])=>`<button data-act="shop-kind" data-arg="${id}" class="${shopKind===id?"on":""}" aria-pressed="${shopKind===id}">${label}</button>`).join('')}</div>${shopKind==='cargo'?'<p class="note">Dedicated freighters carry no passengers. A cargo terminal unlocks freight bookings; larger terminals increase usable hold space. Add them to an existing route or launch a new one.</p>':''}${shop}
+    return `${hubChips(s)}<div class="section-label"><span>Aircraft for ${hub.id}</span><span ${tipAttr('gatesUsed')}>${planes.length} / ${game.planeCap(hub)} gates${letNote(hub)}${sale ? ' · <span class="good">sale: 20% off</span>' : ''}</span></div><div class="seg service-options" aria-label="Aircraft market">${[["passenger","Passenger"],["cargo","Freighters"]].map(([id,label])=>`<button data-act="shop-kind" data-arg="${id}" class="${shopKind===id?"on":""}" aria-pressed="${shopKind===id}">${label}</button>`).join('')}</div>${shopKind==='cargo'?'<p class="note">Dedicated freighters carry no passengers. A cargo terminal unlocks freight bookings; larger terminals increase usable hold space. Add them to an existing route or launch a new one.</p>':''}${shop}
       <div class="note">An aircraft you buy here is based at ${hub.id}. Used aircraft arrive ${USED.age} days old: cheaper to buy, costlier to maintain and more likely to break down. To buy for one particular route, use “+ aircraft” on it.</div>`;
   }
 
@@ -1943,10 +1969,11 @@ export function createUI(map, view) {
       const h = game.hub(a.id);
       return `${head(a.id, a.city, `Your ${rankFor(h.levels).name.toLowerCase()}`)}
         ${kv(term('Routes', 'routesUsed'), `${game.routesAt(a.id).length} / ${game.routeCap(h)}`, 'mono')}
-        ${kv(term('Aircraft', 'gatesUsed'), `${game.planesAt(a.id).length} / ${game.planeCap(h)}`, 'mono')}
+        ${kv(term('Aircraft', 'gatesUsed'), `${game.planesAt(a.id).length} / ${game.planeCap(h)} gates${letNote(h)}`, 'mono')}
         ${kv(term('Longest reach', 'reach'), km(game.maxRange(h)), 'mono')}
         ${specializationCard(h)}
         ${projectSummary(h)}
+        ${tenantCard(h)}
         ${airportMarketHTML(a)}
         ${game.closed(a.id) ? `<div class="why bad">Closed today: ${esc(describe(game.closed(a.id)).title)}</div>` : ''}
         ${eventLines(a.id)}
@@ -2009,7 +2036,7 @@ export function createUI(map, view) {
           <span style="min-width:0">
             <span class="row"><span class="name">${esc(a.city)}</span><span class="mono ${flown.length ? signCls(profit) : ''}">${flown.length ? fmtSigned(profit) : '—'}</span></span>
             <span class="hub-stats"><span>${rankFor(h.levels).name} · ${specializationOf(h).name}</span>
-              <span>${routes.length}/${game.routeCap(h)} routes</span><span>${planes.length}/${game.planeCap(h)} aircraft</span>
+              <span>${routes.length}/${game.routeCap(h)} routes</span><span>${planes.length}/${game.planeCap(h)} aircraft${letNote(h)}</span>
               ${flown.length ? `<span>${pax.toLocaleString()} pax</span>` : ''}
               ${idle ? `<span class="bad">${idle} idle</span>` : ''}${shut ? '<span class="bad">closed today</span>' : ''}</span>
           </span>
@@ -2797,6 +2824,11 @@ export function createUI(map, view) {
     'mobile-tools': () => { mobileTools = !mobileTools; hubMenu = false; },
     'mobile-filters': key => { if (key in mobileFilters) mobileFilters[key] = !mobileFilters[key]; },
     'mobile-fleet-hub': id => { if (id === 'all' || game.isHub(id)) { mobileFleetHub = id; $('#panel-body').scrollTop = 0; } },
+    'tenant-stands': (arg) => { const [hubId, n] = String(arg).split(':'); return game.setTenantStands(hubId, +n); },
+    'tenant-fee': (arg) => { const [hubId, fee] = String(arg).split(':'); return game.setTenantFee(hubId, fee); },
+    'tenant-auto': (hubId) => game.setTenantAuto(hubId, !game.hub(hubId)?.tenancy.auto),
+    'tenant-accept': (id) => game.acceptTenant(+id),
+    'tenant-decline': (id) => game.declineTenant(+id),
     'mobile-preview-close': () => { mobilePreview = null; map.setSelected(null); },
     'mobile-inspect': () => { if (mobilePreview) select({ ...mobilePreview }); },
     'mobile-upgrades': () => { rememberView(); mobileTab = 'more'; mobilePreview = null; page = null; sel = null; opsOpen = false; tab = 'airport'; map.setSelected(null); },
@@ -3091,8 +3123,8 @@ export function createUI(map, view) {
     render();
   });
   document.addEventListener('change', (e) => {
-    const control = e.target.closest('select[data-act="route-filter"], select[data-act="ops-sort"], select[data-act="fleet-sort"], select[data-act="mobile-fleet-hub"], select[data-act="fleet-filter"], select[data-act="compact-speed"], select[data-act="finder-market"], select[data-act="response-route"], select[data-act="response-plane"], select[data-act="response-type"]');
-    if (control) { actions[control.dataset.act](control.value); control.blur(); render(); return; }
+    const control = e.target.closest('select[data-act="route-filter"], select[data-act="ops-sort"], select[data-act="fleet-sort"], select[data-act="mobile-fleet-hub"], select[data-act="fleet-filter"], select[data-act="compact-speed"], select[data-act="finder-market"], select[data-act="response-route"], select[data-act="response-plane"], select[data-act="response-type"], select[data-act="tenant-fee"]');
+    if (control) { const why = actions[control.dataset.act](control.value); if (typeof why === 'string') toast({ text: why, kind: 'bad' }); control.blur(); render(); return; }
     const el = e.target.closest('select[data-act="assign"]');
     if (!el) return;
     const why = previewAircraft({ kind: el.value ? 'move' : 'park', id: +el.dataset.arg, target: el.value ? +el.value : null });

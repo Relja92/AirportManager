@@ -71,6 +71,23 @@ test('export then import into a new game restores the company, cash, planes and 
   assert.ok(game.state.day >= 2);
 });
 
+test('a save from before stands could be let to other airlines loads with the defaults', () => {
+  const s = airline();
+  const raw = JSON.parse(JSON.stringify(s));
+  delete raw.tenants; delete raw.today.tenants;
+  for (const h of raw.hubs) delete h.tenancy;
+  store[SAVE_KEY] = JSON.stringify(raw);
+  game.state = null;
+  assert.equal(game.load(), true);
+  const t = game.state;
+  assert.deepEqual(t.tenants, { leases: [], requests: [], nextId: 1 });
+  assert.deepEqual(t.hubs[0].tenancy, { stands: 0, fee: 'standard', auto: false });
+  assert.equal(t.today.tenants, 0);
+  assert.equal(game.planeCap(t.hubs[0]), game.standCap(t.hubs[0]));
+  for (let i = 0; i < 288 * 2; i++) game.tick(5);
+  assert.ok(t.day >= 2);
+});
+
 test('invalid JSON, or JSON that is not a save, is refused and the current game stays untouched', () => {
   const s = airline();
   const snapshot = JSON.stringify(s);
