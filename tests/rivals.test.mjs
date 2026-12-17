@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 import { geoDistance } from 'd3-geo';
 import { AIRPORT_BY_ID } from '../src/data/airports.js';
 import { AIRCRAFT, PLANE_CAP, GOALS } from '../src/data/catalog.js';
-import { createRivals, stepRivals, migrateRivals, competition, marketOverlap, routeEconomy, canTakeOver, rivalAt, rivalHubIds } from '../src/rivals.js';
+import { createRivals, stepRivals, migrateRivals, competition, marketOverlap, routeEconomy, canTakeOver, rivalAt, rivalHubIds, standGain } from '../src/rivals.js';
+import { airlineKey } from '../src/partnerships.js';
+import { tenantIncome, TENANT_STEADY_DAYS } from '../src/tenants.js';
 
 function random(seed = 12345) {
   return () => { let t = seed = (seed + 0x6d2b79f5) | 0; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
@@ -283,4 +285,66 @@ test('loading a three-rival save introduces the missing airlines without refilli
   for (let day = 1; day <= 30; day++) { loaded.day = day; stepRivals(loaded, random(day)); }
   assert.ok(loaded.rivals.slice(3).every((r) => r.hub && r.routes.length));
   game.silent = false;
+});
+
+// Your hub at London lets stands; `stands` are on offer at the given fee level.
+function standWorld({ stands = 1, fee = 'standard', terminal = 4 } = {}) {
+  const s = world();
+  s.hubs = [{ id: 'LHR', levels: { terminal, amenities: 2 }, tenancy: { stands, fee, auto: false } }];
+  s.tenants = { leases: [], requests: [], nextId: 1 };
+  return s;
+}
+const letTo = (s, rv, rr, end = 30) => s.tenants.leases.push({ id: s.tenants.nextId++, hub: rr.dest, rivalId: rv.id, airlineKey: airlineKey(rv), from: rr.hub, type: rr.type, start: s.day, end });
+
+test('a stand at your hub: more demand, quicker turns, its charges inside the route cost, and harder competition', () => {
+  const s = standWorld(), rv = airline(s, { hub: 'MAD', routes: [{ dest: 'LHR', type: 'heron', price: 1 }] }), rr = rv.routes[0];
+  const free = routeEconomy(s, rv, rr), share = competition(s, 'LHR', 'MAD', 1).share;
+  assert.equal(free.tenant, null, 'flying in without a lease is free');
+  letTo(s, rv, rr);
+  const leased = routeEconomy(s, rv, rr);
+  assert.ok(leased.pax > free.pax && leased.flights > free.flights);
+  assert.deepEqual(leased.tenant, tenantIncome(s.hubs[0], 'heron', leased));
+  assert.ok(leased.cost > free.cost + leased.tenant.rent);
+  assert.ok(competition(s, 'LHR', 'MAD', 1).share < share);
+  // The ledger charges what the player was credited at the close of the day, once.
+  rr.tenantDay = 12345;
+  const cash = rv.cash;
+  stepRivals(s, () => 0.5);
+  assert.equal(rr.tenantDay, undefined);
+  assert.ok(Math.abs(rr.cost - (leased.cost - leased.tenant.total + 12345)) <= 1);
+  assert.ok(Math.abs(rv.cash - cash - rv.profit) <= 1);
+});
+
+test('rivals ask for a stand in their planning turn, renew while it pays and give it up when it stops paying', () => {
+  const s = standWorld(), rv = airline(s, { hub: 'IST', routes: [{ dest: 'LHR', type: 'heron', price: 1 }], cash: 20e6, next: 0 }), rr = rv.routes[0];
+  assert.ok(standGain(s, rv, rr) > 0);
+  stepRivals(s, random());
+  assert.deepEqual(rr.standWish, { days: TENANT_STEADY_DAYS, renew: false });
+  assert.match(rv.decisions[0].text, /Asked for a stand at LHR/);
+  // The player answered and the lease nears its end.
+  delete rr.standWish; letTo(s, rv, rr, s.day + 3);
+  s.day++; stepRivals(s, random());
+  assert.deepEqual(rr.standWish, { days: TENANT_STEADY_DAYS, renew: true });
+  s.day++; stepRivals(s, random());
+  assert.equal(rv.decisions.filter((d) => /renew/.test(d.text)).length, 1, 'one decision per lease term');
+  // A new term at high fees in a basic terminal no longer pays.
+  delete rr.standWish; s.tenants.leases[0].end = s.day + 2;
+  s.hubs[0].tenancy.fee = 'high'; s.hubs[0].levels.terminal = 1;
+  stepRivals(s, random());
+  assert.equal(rr.standWish, undefined);
+  assert.match(rv.decisions[0].text, /Will give up its stand at LHR/);
+});
+
+test('a rival counts an open stand at your hub when it picks a new route', () => {
+  const plan = (stands) => {
+    const s = standWorld({ stands, fee: 'low', terminal: 5 });
+    const rv = airline(s, { hub: 'DUB', routes: [], cash: 30e6, next: 0 });
+    rv.hubs[0].level = 1;
+    stepRivals(s, random());
+    return rv.routes[0];
+  };
+  assert.notEqual(plan(0).dest, 'LHR');
+  const rr = plan(1);
+  assert.equal(rr.dest, 'LHR');
+  assert.deepEqual(rr.standWish, { days: TENANT_STEADY_DAYS, renew: false });
 });

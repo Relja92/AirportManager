@@ -12,7 +12,25 @@ export const TENANT_FEES = {
 };
 export const TENANT_TERMS = [14, 30];
 export const TENANT_REQUEST_DAYS = 3;
-export const TENANT_REQUEST_CHANCE = 0.15;
+
+// Tuning for the stand trade. Charges: rent is this many times the aircraft's landing fee a day;
+// the hub's fee level scales both rent and landing fees.
+export const TENANT_RENT = 3;
+export const TENANT_SHOP_SHARE = 0.5;
+// What a tenant gets: your terminal's demand bonus at your end (the same +15% a terminal level
+// your own routes get, see UPGRADES.terminal) and a quicker turnaround there.
+export const TENANT_TERMINAL_DEMAND = 0.15;
+export const TENANT_TURNAROUND_CUT = 10;
+export const TENANT_TURNAROUND_FLOOR = 30;
+// A tenant's extra frequency and visibility press a little harder on your overlapping routes.
+export const TENANT_PRESSURE = 1.1;
+// Rival decisions: the steady daily gain a lease must add before an airline asks, how long it
+// waits after an unanswered or declined request, and how early it asks to renew.
+export const TENANT_MIN_GAIN = 2000;
+export const TENANT_RETRY_DAYS = 14;
+export const TENANT_RENEW_NOTICE = 3;
+export const [TENANT_EVENT_DAYS, TENANT_STEADY_DAYS] = TENANT_TERMS;
+
 const freshTenancy = () => ({ stands: 0, fee: 'standard', auto: false });
 
 export const tenancyOf = (hub) => hub?.tenancy || freshTenancy();
@@ -21,22 +39,47 @@ export const tenantLeasesAt = (s, hubId) => (s.tenants?.leases || []).filter((l)
 export const tenantRequestsAt = (s, hubId) => (s.tenants?.requests || []).filter((q) => q.hub === hubId);
 export const letStands = (s, hubId) => tenantLeasesAt(s, hubId).length;
 export const tenantDaysLeft = (s, lease) => Math.max(0, lease.end - s.day);
+// Offered stands nobody has let or asked for yet. A renewal keeps the stand its lease already holds.
+export function standsOpen(s, hubId) {
+  const hub = s.hubs.find((h) => h.id === hubId);
+  if (!hub) return 0;
+  return Math.max(0, tenancyOf(hub).stands - letStands(s, hubId) - tenantRequestsAt(s, hubId).filter((q) => !q.renew).length);
+}
 
 // One day of airport income from a tenant's route. `day` holds the `flights`, `pax`
-// and `grounded` values routeEconomy returns for the rival route.
+// and `grounded` values routeEconomy works out for the rival route. routeEconomy books
+// this same amount as the tenant's cost, so the player is paid what the rival is charged.
 export function tenantIncome(hub, typeId, day) {
-  const type = AIRCRAFT[typeId], operating = AIRPORT_BY_ID[hub.id].market.operating;
-  const rent = 4 * type.fee * operating;
+  const type = AIRCRAFT[typeId], price = type.fee * AIRPORT_BY_ID[hub.id].market.operating * tenantFee(hub);
+  const rent = TENANT_RENT * price;
   const flying = !day.grounded;
-  const landing = flying ? ((day.flights || 0) / 2) * type.fee * operating * tenantFee(hub) : 0;
-  const shops = flying ? ((day.pax || 0) / 2) * AMENITY_INCOME[hub.levels.amenities] * 0.5 : 0;
+  const landing = flying ? ((day.flights || 0) / 2) * price : 0;
+  const shops = flying ? ((day.pax || 0) / 2) * AMENITY_INCOME[hub.levels?.amenities || 0] * TENANT_SHOP_SHARE : 0;
   return { rent, landing, shops, total: rent + landing + shops };
 }
+// Demand multiplier and average turnaround of a route holding a stand at `hub` (one end of the route).
+export const tenantDemand = (hub) => 1 + TENANT_TERMINAL_DEMAND * ((hub.levels?.terminal || 1) - 1);
+export const tenantTurnaround = (type) => (type.turnaround + Math.max(TENANT_TURNAROUND_FLOOR, type.turnaround - TENANT_TURNAROUND_CUT)) / 2;
 
 // The lease a rival route holds at one of your hubs, if any.
 export function tenantLeaseFor(s, rv, rr) {
-  const key = airlineKey(rv);
-  return (s.tenants?.leases || []).find((l) => l.rivalId === rv.id && l.airlineKey === key && l.from === rr.hub && l.hub === rr.dest) || null;
+  const leases = s.tenants?.leases;
+  if (!leases?.length) return null;
+  const key = airlineKey(rv), from = rr.hub || rv.hub;
+  return leases.find((l) => l.rivalId === rv.id && l.airlineKey === key && l.from === from && l.hub === rr.dest) || null;
+}
+// The request a rival route has open at one of your hubs, if any.
+export function tenantRequestFor(s, rv, rr) {
+  const key = airlineKey(rv), from = rr.hub || rv.hub;
+  return (s.tenants?.requests || []).find((q) => q.rivalId === rv.id && q.airlineKey === key && q.from === from && q.hub === rr.dest) || null;
+}
+// Your hub at the far end of a rival route when that route holds (or, with `tenant`, is
+// quoted with) a stand there. `tenant`: undefined = the actual lease, true/false = forced.
+export function tenantHubFor(s, rv, rr, tenant) {
+  if (tenant === false) return null;
+  const hub = s.hubs?.find((h) => h.id === rr.dest);
+  if (!hub) return null;
+  return tenant === true || tenantLeaseFor(s, rv, rr) ? hub : null;
 }
 
 export const tenantActions = {
@@ -61,11 +104,9 @@ export const tenantActions = {
     return rv?.hub && airlineKey(rv) === x.airlineKey ? rv : null;
   },
   tenantRoute(x) { return this.tenantRival(x)?.routes.find((r) => r.hub === x.from && r.dest === x.hub) || null; },
-  // Offered stands nobody has let or asked for yet.
-  openStands(hubId) {
-    const hub = this.hub(hubId);
-    return hub ? Math.max(0, tenancyOf(hub).stands - letStands(this.state, hubId) - tenantRequestsAt(this.state, hubId).length) : 0;
-  },
+  openStands(hubId) { return standsOpen(this.state, hubId); },
+  // The lease a renewal request would extend, while it still runs.
+  renewedLease(q) { return q?.renew ? this.state.tenants.leases.find((l) => l.id === q.renew) || null : null; },
 
   whyNotTenantStands(hubId, stands) {
     const hub = this.hub(hubId);
@@ -83,8 +124,8 @@ export const tenantActions = {
     const s = this.state, hub = this.hub(hubId);
     hub.tenancy.stands = stands;
     // Requests beyond the stands still on offer are withdrawn, newest first.
-    let extra = -(stands - letStands(s, hubId) - tenantRequestsAt(s, hubId).length);
-    for (let i = s.tenants.requests.length - 1; i >= 0 && extra > 0; i--) if (s.tenants.requests[i].hub === hubId) { s.tenants.requests.splice(i, 1); extra--; }
+    let extra = -(stands - letStands(s, hubId) - tenantRequestsAt(s, hubId).filter((q) => !q.renew).length);
+    for (let i = s.tenants.requests.length - 1; i >= 0 && extra > 0; i--) if (s.tenants.requests[i].hub === hubId && !s.tenants.requests[i].renew) { s.tenants.requests.splice(i, 1); extra--; }
     this.changed();
     return null;
   },
@@ -108,6 +149,7 @@ export const tenantActions = {
     const s = this.state, q = s.tenants.requests.find((x) => x.id === id);
     if (!q || q.expires <= s.day) return 'That request is gone';
     if (!this.tenantRoute(q)) return 'That airline no longer flies here';
+    if (this.renewedLease(q)) return null;
     const hub = this.hub(q.hub);
     if (tenancyOf(hub).stands <= letStands(s, q.hub)) return `No stand is on offer at ${q.hub}`;
     if (this.planesAt(q.hub).length >= this.planeCap(hub)) return `Every free gate at ${q.hub} is in use by your own aircraft, so the stand can’t be let. Move or sell an aircraft first`;
@@ -118,6 +160,13 @@ export const tenantActions = {
     if (why) return why;
     const s = this.state, q = s.tenants.requests.find((x) => x.id === id);
     s.tenants.requests = s.tenants.requests.filter((x) => x !== q);
+    const renewed = this.renewedLease(q);
+    if (renewed) {
+      renewed.end += q.days; renewed.days = q.days;
+      this.emit('toast', { text: `${q.name} renewed its stand at ${q.hub} for ${q.days} more days`, kind: 'good', sound: quiet ? undefined : 'buy', at: q.hub });
+      if (!quiet) this.changed(); else this._rev++;
+      return null;
+    }
     const lease = { id: q.id, hub: q.hub, rivalId: q.rivalId, airlineKey: q.airlineKey, name: q.name, from: q.from, type: q.type,
       days: q.days, start: s.day, end: s.day + q.days, yesterday: null, earned: 0 };
     s.tenants.leases.push(lease);
@@ -163,6 +212,8 @@ export const tenantActions = {
       else if (!this.tenantRoute(l)) this.endTenantLease(l, `${l.name} withdrew from ${l.from}–${l.hub}`);
       else if (s.day >= l.end) this.endTenantLease(l, 'the term is over', '');
     }
+    // A renewal still open when its lease ends becomes an ordinary request for the freed stand.
+    for (const q of s.tenants.requests) if (q.renew && !this.renewedLease(q)) delete q.renew;
     for (const q of [...s.tenants.requests]) {
       if (this.tenantRoute(q) && this.hub(q.hub) && s.day < q.expires) continue;
       s.tenants.requests = s.tenants.requests.filter((x) => x !== q);
@@ -179,7 +230,9 @@ export const tenantActions = {
     for (const lease of s.tenants?.leases || []) {
       const rv = this.tenantRival(lease), rr = this.tenantRoute(lease), hub = this.hub(lease.hub);
       if (!rr || !hub) continue;
-      const income = tenantIncome(hub, rr.type, routeEconomy(s, rv, rr));
+      // The charge routeEconomy books for the rival route is what the player is paid.
+      const income = routeEconomy(s, rv, rr).tenant;
+      if (!income) continue;
       s.money += income.total;
       s.today.rev += income.total;
       s.today.tenants = (s.today.tenants || 0) + income.total;
@@ -188,28 +241,27 @@ export const tenantActions = {
       rr.tenantDay = (rr.tenantDay || 0) + income.total;
     }
   },
-  // Start of each day: tidy up, then rivals flying into a hub with an open stand may ask for it.
+  // Start of each day, after the rivals have planned: tidy up, then turn the stands rivals
+  // decided they want (`standWish` on a route, see reviewStands in rivals.js) into requests.
   stepTenants() {
     this.migrateTenants();
     this.reviewTenants();
     const s = this.state;
-    for (const hub of s.hubs) {
-      for (const rv of s.rivals) {
-        if (this.openStands(hub.id) <= 0) break;
-        if (!rv.hub) continue;
-        const rr = rv.routes.find((r) => r.dest === hub.id);
-        if (!rr) continue;
-        const key = airlineKey(rv);
-        const mine = (x) => x.hub === hub.id && x.rivalId === rv.id && x.airlineKey === key;
-        if (s.tenants.leases.some(mine) || s.tenants.requests.some(mine)) continue;
-        if (this.rand() >= TENANT_REQUEST_CHANCE) continue;
-        const days = TENANT_TERMS[this.rand() < 0.5 ? 0 : 1];
-        const q = { id: s.tenants.nextId++, hub: hub.id, rivalId: rv.id, airlineKey: key, name: rv.name, from: rr.hub, type: rr.type,
-          days, made: s.day, expires: s.day + TENANT_REQUEST_DAYS };
+    for (const rv of s.rivals) {
+      for (const rr of rv.hub ? rv.routes : []) {
+        const wish = rr.standWish;
+        if (!wish) continue;
+        delete rr.standWish;
+        const hub = this.hub(rr.dest);
+        if (!hub || tenantRequestFor(s, rv, rr)) continue;
+        const lease = tenantLeaseFor(s, rv, rr), renew = wish.renew && lease ? lease.id : null;
+        if (!renew && (lease || standsOpen(s, hub.id) <= 0)) continue;
+        const q = { id: s.tenants.nextId++, hub: hub.id, rivalId: rv.id, airlineKey: airlineKey(rv), name: rv.name, from: rr.hub, type: rr.type,
+          days: TENANT_TERMS.includes(wish.days) ? wish.days : TENANT_TERMS[0], made: s.day, expires: s.day + TENANT_REQUEST_DAYS, ...(renew ? { renew } : {}) };
         s.tenants.requests.push(q);
         this._rev++;
         if (tenancyOf(hub).auto) this.autoAnswer(q);
-        else this.emit('toast', { text: `${rv.name} asks to rent a stand at ${hub.id} for ${days} days`, kind: 'goal', at: hub.id });
+        else this.emit('toast', { text: `${rv.name} asks to ${renew ? 'renew its stand' : 'rent a stand'} at ${hub.id} for ${q.days} days`, kind: 'goal', at: hub.id });
       }
     }
   },

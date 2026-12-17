@@ -12,6 +12,8 @@ import { routeMarket } from './data/markets.js';
 import { freightForecastFor, FREIGHT_SERVICES } from './cargo.js';
 import { planConnections } from './connections.js';
 import { partnerReservation, agreementActive, airlineKey } from './partnerships.js';
+import { TENANT_PRESSURE, TENANT_MIN_GAIN, TENANT_RETRY_DAYS, TENANT_RENEW_NOTICE, TENANT_EVENT_DAYS, TENANT_STEADY_DAYS,
+  tenantHubFor, tenantIncome, tenantDemand, tenantTurnaround, tenantLeaseFor, tenantRequestFor, standsOpen, tenancyOf } from './tenants.js';
 
 const BRANDS = [['Meridian Air', '#e86fa6'], ['Northwind', '#6fd3e8'], ['Crestline', '#a58cff'], ['Borealis', '#5b8def'], ['Sirocco', '#f08a5d'], ['Pacifica', '#c9dc6a']];
 const NEW_NAMES = ['Aurora Lines', 'Halcyon Air', 'Tradewind', 'Zephyr', 'Polaris', 'Solstice', 'Albion Sky', 'Cobalt Air', 'Vela', 'Harbour Air'];
@@ -68,7 +70,7 @@ const rangeFor = (level) => Math.max(...AIRCRAFT_LIST.filter((t) => t.cls <= lev
 const hubCost = (id, count) => (2e6 + 1.5e6 * AIRPORT_BY_ID[id].size) * count * AIRPORT_BY_ID[id].market.expansion + 2e6;
 const reserve = (s, rv) => Math.max(600e3, (rv.cost || 0) * rules(s).reserveDays) + rivalLeaseCommitment(rv, s.day * DAY);
 const hubUpkeep = rivalHubUpkeep;
-const commercialStats = () => ({leased:0,renewed:0,purchased:0,returned:0,services:0,roles:0});
+const commercialStats = () => ({leased:0,renewed:0,purchased:0,returned:0,services:0,roles:0,stands:0});
 const candidateFares = (rv,fares) => [...new Set(fares.map((n)=>rv.style===1?Math.min(.9,n):n))];
 const cabinChoices = (rv,h) => h.specialization==='budget' || [1,4].includes(rv.style) ? [0] : h.specialization==='premium' ? [1,2] : rv.style===3 ? [0,1] : [0,1,2];
 const servicePressure = (r) => ({economy:.9,balanced:1,frequent:1.1})[r.service || 'balanced'] || 1;
@@ -82,7 +84,8 @@ function networkConnections(s,rv,steady) {
   if (cached) return cached;
   const edges=rv.routes.filter(r=>steady || (!closedBy(s,origin(rv,r)) && !closedBy(s,r.dest))).map(r=>{
     const t=AIRCRAFT[r.type],distance=km(origin(rv,r),r.dest),policy=serviceOf(r),
-      flights=DAY/(distance/t.speed*60+t.turnaround+policy.wait*.25);
+      turnaround=tenantHubFor(s,rv,r)?tenantTurnaround(t):t.turnaround,
+      flights=DAY/(distance/t.speed*60+turnaround+policy.wait*.25);
     return {...r,id:`${origin(rv,r)}:${r.dest}`,hub:origin(rv,r),km:distance,flights,
       capacity:flights*(Math.floor(t.seats*(1-CABINS[r.cabin || 0].b))-partnerReservation(s,rv,r))/2};
   });
@@ -126,7 +129,7 @@ export function migrateRivals(s) {
     rv.style ??= (rv.id - 1) % PROFILES.length;
     rv.str = old ? (rv.hub ? 85 : 0) : (rv.str ?? 85);
     rv.activity ??= 'Building a sustainable network';
-    rv.decisions ??= []; rv.commercialStats ??= commercialStats();
+    rv.decisions ??= []; rv.commercialStats ??= commercialStats(); rv.commercialStats.stands ??= 0;
     rv.aiVersion = 2;
   }
 }
@@ -153,7 +156,8 @@ function rivalsInMarket(s, a, b, except) {
       const overlap = marketOverlap(a, b, origin(rv, rr), rr.dest);
       if (!overlap || closedBy(s, origin(rv, rr)) || closedBy(s, rr.dest)) continue;
       const capacity = AIRCRAFT[rr.type]?.seats || 90;
-      const weight = overlap * clamp(capacity / 120, 0.4, 1.6) * servicePressure(rr);
+      // A tenant at your hub flies more often with your terminal behind it.
+      const weight = overlap * clamp(capacity / 120, 0.4, 1.6) * servicePressure(rr) * (tenantLeaseFor(s, rv, rr) ? TENANT_PRESSURE : 1);
       if (!best || weight > best.weight) best = { rv, rr, weight };
     }
     if (best) entries.push(best);
@@ -179,8 +183,11 @@ export function competition(s, hubId, destId, price) {
 
 // Reused across policy/aircraft candidates for one market and fare. Keeping the
 // expensive competition scan outside the cabin/service loop bounds planning work.
-function routeContext(s, rv, r, steady) {
+// `tenant` quotes the route with (true) or without (false) a stand at your hub at its far end;
+// left out, the route's actual lease counts. Never cached across days: leases change daily.
+function routeContext(s, rv, r, steady, tenant) {
   const hubId=origin(rv,r),h=rv.hubs.find((h)=>h.id===hubId),a=AIRPORT_BY_ID[r.dest],distance=km(hubId,r.dest);
+  const stand=tenantHubFor(s,rv,{...r,hub:hubId},tenant);
   let pressure=0;
   for (const {rr,rv:other,weight} of rivalsInMarket(s,hubId,r.dest,rv)) pressure+=.5*weight*clamp(1+2*(r.price-rr.price),.3,2)*(.8+other.rep/250);
   let playerWeight=0;
@@ -192,18 +199,22 @@ function routeContext(s, rv, r, steady) {
   const season=steady?1:1+(a.leisure ? .35 : .1)*Math.cos(2*Math.PI*((s.day%360)-(a.lat>23?195:15))/360);
   const event=steady?1:eventDemand(s,hubId,r.dest);
   const fuel=steady?(s.fuel||1):fuelFactor({...s,fuelLock:null,events:s.events.map((e)=>e.type==='fuelSpike'?{...e,hedged:false}:e)});
-  return {hubId,h,a,distance,season,fuel,markets:new Map(),connecting:networkConnections(s,rv,steady).rates[`${hubId}:${r.dest}`] || 0,freight:routeMarket(AIRPORT_BY_ID[hubId],a).freight,
-    base:55*a.size*(1+.15*(h.level-1))*event/(1+distance/9000)/(1+pressure),
+  return {hubId,h,a,distance,season,fuel,stand,markets:new Map(),connecting:networkConnections(s,rv,steady).rates[`${hubId}:${r.dest}`] || 0,freight:routeMarket(AIRPORT_BY_ID[hubId],a).freight,
+    base:55*a.size*(1+.15*(h.level-1))*(stand?tenantDemand(stand):1)*event/(1+distance/9000)/(1+pressure),
     grounded:!steady && !!(closedBy(s,hubId) || closedBy(s,r.dest))};
 }
 
-export function routeEconomy(s, rv, r, {steady=false, context=null}={}) {
-  const c=context || routeContext(s,rv,r,steady),{h,a,distance}=c,t=AIRCRAFT[r.type],policy=serviceOf(r),cabin=r.cabin || 0;
-  const role=specializationOf(h);
+// `tenant` is the stand rent, landing fees and shop share owed at your hub (null without a lease);
+// it is inside `cost`, and closeTenantDay pays the player exactly this amount.
+export function routeEconomy(s, rv, r, {steady=false, context=null, tenant}={}) {
+  const c=context || routeContext(s,rv,r,steady,tenant),{h,a,distance}=c,t=AIRCRAFT[r.type],policy=serviceOf(r),cabin=r.cabin || 0;
+  const role=specializationOf(h),turnaround=c.stand?tenantTurnaround(t):t.turnaround;
   if(t.freighter) {
-    const q=freightForecastFor(s,{...r,hub:c.hubId,km:distance},t,h,{rivalId:rv.id,reputation:.7+rv.rep*.006,closed:c.grounded,
+    const q=freightForecastFor(s,{...r,hub:c.hubId,km:distance},t,h,{rivalId:rv.id,reputation:.7+rv.rep*.006,closed:c.grounded,turnaround,
       flightCost:distance*t.burn*c.fuel+t.fee*AIRPORT_BY_ID[c.hubId].market.operating*role.handling,maintenance:t.price*.008*(1+(r.age || 0)/150)+(r.lease?.daily || 0)});
-    return {...q,pax:0,grounded:c.grounded,rent:r.lease?.daily || 0,cargo:q.revenue,segments:{leisure:0,business:0,connecting:0,charter:0}};
+    const charge=c.stand?tenantIncome(c.stand,r.type,{flights:q.flights,pax:0,grounded:c.grounded}):null;
+    if (charge) { q.cost+=charge.total; q.profit-=charge.total; }
+    return {...q,pax:0,grounded:c.grounded,rent:r.lease?.daily || 0,tenant:charge,cargo:q.revenue,segments:{leisure:0,business:0,connecting:0,charter:0}};
   }
   const marketKey=`${r.service || 'balanced'}:${cabin}`;
   let passengers=c.markets.get(marketKey);
@@ -213,7 +224,7 @@ export function routeEconomy(s, rv, r, {steady=false, context=null}={}) {
   const seats={eco:Math.floor(t.seats*(1-CABINS[cabin].b)),biz:Math.floor(t.seats*CABINS[cabin].b/2)};
   const reserved=partnerReservation(s,rv,r);
   seats.eco=Math.max(0,seats.eco-reserved);
-  const capacity=seats.eco+seats.biz,cycle=distance/t.speed*60+t.turnaround;
+  const capacity=seats.eco+seats.biz,cycle=distance/t.speed*60+turnaround;
   const target=DAY*capacity*policy.fill/Math.max(1,passengers.total*2);
   const legs=c.grounded?0:DAY/(cycle+(reserved?policy.wait*.25:Math.min(policy.wait,Math.max(0,target-cycle))));
   const perLeg=Object.fromEntries(PASSENGER_KEYS.map((id)=>[id,passengers.segments[id]*2/Math.max(1,legs)]));
@@ -222,9 +233,10 @@ export function routeEconomy(s, rv, r, {steady=false, context=null}={}) {
   const cargo=legs*t.cargo*Math.min(1,freight)*distance*.25*(.5+a.size/10)*c.freight*(h.specialization==='cargo'?2:1);
   const revenue=legs*(load.eco+load.biz*(h.specialization==='premium'?3.6:3))*(60+.13*distance)*r.price + pax*AMENITY_INCOME[h.amenities || 0] + cargo;
   const rent=r.lease?.daily || 0;
-  const cost=legs*(distance*t.burn*c.fuel+t.fee*AIRPORT_BY_ID[c.hubId].market.operating*role.handling)+t.price*.008*(1+(r.age || 0)/150)+rent;
+  const charge=c.stand?tenantIncome(c.stand,r.type,{flights:legs,pax:Math.round(pax),grounded:c.grounded}):null;
+  const cost=legs*(distance*t.burn*c.fuel+t.fee*AIRPORT_BY_ID[c.hubId].market.operating*role.handling)+t.price*.008*(1+(r.age || 0)/150)+rent+(charge?.total || 0);
   return {profit:Math.round(revenue-cost),revenue:Math.round(revenue),cost:Math.round(cost),pax:Math.round(pax),
-    load:legs?pax/(legs*capacity):0,grounded:c.grounded,flights:legs,rent,cargo:Math.round(cargo),segments:passengers.segments};
+    load:legs?pax/(legs*capacity):0,grounded:c.grounded,flights:legs,rent,tenant:charge,cargo:Math.round(cargo),segments:passengers.segments};
 }
 
 function policyCandidates(s,rv,r,fares,steady=true,full=true) {
@@ -259,6 +271,7 @@ function quoteRoute(s, rv, hub, dest, war=false) {
   const fares=war?[.8]:rules(s).foresight===1?([1,4].includes(rv.style)?[.75,.8,.9,1]:[.8,.9,1,1.1,1.2,1.3]):[preferred-.1,preferred,preferred+.1].map((n)=>Math.round(n*100)/100);
   const types=AIRCRAFT_LIST.filter((t)=>t.cls<=hub.level && t.range>=km(hub.id,dest) && (!t.freighter || (!war && hub.cargo>0)));
   const contexts=candidateFares(rv,fares).map((price)=>({price,now:routeContext(s,rv,{hub:hub.id,dest,price},false),normal:routeContext(s,rv,{hub:hub.id,dest,price},true)}));
+  const stand=!war && standAvailable(s,dest);
   for (const t of types) {
     let chosen=null;
     for (const {price,now,normal} of (t.freighter?contexts.slice(0,1):contexts)) for (const service of (t.freighter?Object.keys(FREIGHT_SERVICES):Object.keys(SERVICES))) for (const cabin of (t.freighter?[0]:cabinChoices(rv,hub))) {
@@ -273,6 +286,14 @@ function quoteRoute(s, rv, hub, dest, war=false) {
     if (!chosen) continue;
     if (chosen.current==null) chosen.current=routeEconomy(s,rv,chosen.route,{context:chosen.context}).profit;
     delete chosen.context;
+    // An open stand at your hub counts when renting it steadily pays for itself.
+    if (stand && !t.freighter) {
+      const usual=routeEconomy(s,rv,chosen.route,{steady:true,tenant:true}).profit;
+      if (usual-chosen.usual>=TENANT_MIN_GAIN) {
+        const current=routeEconomy(s,rv,chosen.route,{tenant:true}).profit;
+        chosen={...chosen,usual,current,profit:current*(1-foresight)+usual*foresight,stand:{days:TENANT_STEADY_DAYS,gain:usual-chosen.usual}};
+      }
+    }
     const ownedCost=openCost(hub.id,dest,t.id),routeFee=ownedCost-t.price;
     const purchaseFits=ownedCost<=rv.cash-reserve(s,rv);
     const seasonal=!war && chosen.current>chosen.usual*1.35 && eventDemand(s,hub.id,dest)>1.2;
@@ -316,7 +337,50 @@ function buyRoute(s, rv, q) {
   rv.activity = `${q.route.lease ? 'Leased capacity for' : 'Opened'} ${q.route.hub}–${q.route.dest}${q.route.lease ? ` · ${q.route.lease.days} days` : ''}`;
   if (q.route.lease) { rv.commercialStats.leased++; commercialNote(s,rv,rv.activity); }
   rv.activityDay = s.day;
+  if (q.stand) askForStand(s,rv,q.route,q.stand);
   return true;
+}
+
+// Stands at your hubs. A rival weighs the rent, landing fees and shop share against the demand
+// and turnaround it gains, and files a wish on the route; stepTenants turns it into a request.
+const standAvailable = (s, hubId) => tenancyOf(s.hubs?.find((h) => h.id === hubId)).stands > 0 && standsOpen(s, hubId) > 0;
+export function standGain(s, rv, rr, steady = true) {
+  return routeEconomy(s, rv, rr, { steady, tenant: true }).profit - routeEconomy(s, rv, rr, { steady, tenant: false }).profit;
+}
+// 30 days when the stand pays steadily, 14 when only an event at either end makes it pay, else null.
+export function standTerm(s, rv, rr) {
+  const steady = standGain(s, rv, rr, true);
+  if (steady >= TENANT_MIN_GAIN) return { days: TENANT_STEADY_DAYS, gain: steady };
+  if (eventDemand(s, origin(rv, rr), rr.dest) <= 1) return null;
+  const now = standGain(s, rv, rr, false);
+  return now >= TENANT_MIN_GAIN ? { days: TENANT_EVENT_DAYS, gain: now } : null;
+}
+function askForStand(s, rv, rr, { days, gain }, renew = false) {
+  rr.standWish = { days, renew };
+  rr.standAsked = s.day;
+  rv.commercialStats.stands++;
+  commercialNote(s, rv, `${renew ? 'Asked to renew its' : 'Asked for a'} stand at ${rr.dest} for ${days} days on ${origin(rv, rr)}–${rr.dest}; expects $${Math.round(gain).toLocaleString()} a day more after rent and fees`);
+}
+// Planning turn: ask for an open stand where the lease beats flying in for free.
+function reviewStands(s, rv) {
+  if (!s.tenants || rv.cash < reserve(s, rv)) return;
+  for (const rr of rv.routes) {
+    if (rr.standWish || s.day < (rr.standAsked ?? -Infinity) + TENANT_RETRY_DAYS || !standAvailable(s, rr.dest)) continue;
+    if (tenantLeaseFor(s, rv, rr) || tenantRequestFor(s, rv, rr)) continue;
+    const term = standTerm(s, rv, rr);
+    if (term) askForStand(s, rv, rr, term);
+  }
+}
+// Every day, so no lease runs out unseen: renew a stand that still pays, or let it go.
+function reviewStandLeases(s, rv, news) {
+  for (const rr of rv.routes) {
+    const lease = tenantLeaseFor(s, rv, rr);
+    if (!lease || lease.end - s.day > TENANT_RENEW_NOTICE || rr.standReviewed === lease.end || rr.standWish || tenantRequestFor(s, rv, rr)) continue;
+    rr.standReviewed = lease.end;
+    const term = rv.cash >= reserve(s, rv) ? standTerm(s, rv, rr) : null;
+    if (term) askForStand(s, rv, rr, term, true);
+    else commercialNote(s, rv, `Will give up its stand at ${rr.dest} when the lease ends; rent and fees outweigh what it gains on ${origin(rv, rr)}–${rr.dest}`, news, rr.dest);
+  }
 }
 
 function newAirline(s, id, name, color, hub) {
@@ -558,9 +622,10 @@ function runRivalDay(s, rand) {
         result.profit+=result.rent-rent;result.cost+=rent-result.rent;result.rent=rent;
         rr.lease.billedUntil=Math.max(rr.lease.billedUntil,until);
       }
-      // Stand rent, landing fees and shop income the player was credited at the close of the day (closeTenantDay).
-      const tenancy=rr.tenantDay || 0;delete rr.tenantDay;
-      result.profit-=tenancy;result.cost+=tenancy;
+      // routeEconomy books today's stand charges; the rival pays what the player was actually
+      // credited at the close of the day (closeTenantDay), so the two always match.
+      const quoted=result.tenant?.total || 0,charged=rr.tenantDay || 0;delete rr.tenantDay;
+      result.profit+=quoted-charged;result.cost+=charged-quoted;
       const partner=rr.partnerDay || {rev:0,cost:0,pax:0};
       rr.age++; Object.assign(rr, result,{profit:result.profit+partner.rev-partner.cost,revenue:result.revenue+partner.rev,cost:result.cost+partner.cost,pax:result.pax+partner.pax});
       delete rr.partnerDay;
@@ -584,10 +649,12 @@ function runRivalDay(s, rand) {
     marketCache=new Map();
     if (!rv.hub) { if (rv.back != null && s.day >= rv.back) arrive(s, rv, rand, news); continue; }
     reviewRivalLeases(s,rv,news);
+    reviewStandLeases(s,rv,news);
     if (s.day >= rv.next || rv.cash < 0 || rv.routes.some((r) => r.war != null && s.day >= r.war)) {
       rv.next = s.day + rules(s).interval;
       reviewRoutes(s, rv, news);
       reviewHubRole(s, rv, news);
+      reviewStands(s, rv);
       if (rv.cash < 0 && rv.routes.length > 1) {
         const worst = [...rv.routes].sort((a, b) => a.avgProfit - b.avgProfit)[0];
         if (worst.avgProfit < 0 && routeEconomy(s,rv,worst,{steady:true}).profit<0) closeRoute(s, rv, worst, news, worst.lease ? 'ending an unsustainable lease and settling its rent' : 'selling an aircraft to rebuild cash reserves');
