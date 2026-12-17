@@ -3,6 +3,7 @@
 import { AIRPORT_BY_ID } from './data/airports.js';
 import { AIRCRAFT, AMENITY_INCOME } from './data/catalog.js';
 import { airlineKey } from './partnerships.js';
+import { routeEconomy } from './rivals.js';
 
 export const TENANT_FEES = {
   low: { name: 'Low', rate: 0.7 },
@@ -36,21 +37,6 @@ export function tenantIncome(hub, typeId, day) {
 export function tenantLeaseFor(s, rv, rr) {
   const key = airlineKey(rv);
   return (s.tenants?.leases || []).find((l) => l.rivalId === rv.id && l.airlineKey === key && l.from === rr.hub && l.hub === rr.dest) || null;
-}
-
-// Called once a day from the rival ledger. Credits the player and returns what the
-// rival owes for this route, so the rival's own books carry the cost.
-export function chargeTenant(s, rv, rr, result) {
-  const lease = tenantLeaseFor(s, rv, rr);
-  const hub = lease && s.hubs.find((h) => h.id === lease.hub);
-  if (!hub) return 0;
-  const income = tenantIncome(hub, rr.type, result);
-  s.money += income.total;
-  s.today.rev += income.total;
-  s.today.tenants = (s.today.tenants || 0) + income.total;
-  lease.yesterday = { rent: income.rent, landing: income.landing, shops: income.shops, total: income.total };
-  lease.earned = (lease.earned || 0) + income.total;
-  return income.total;
 }
 
 export const tenantActions = {
@@ -88,7 +74,7 @@ export const tenantActions = {
     const let_ = letStands(this.state, hubId);
     if (stands < let_) return `${let_} ${let_ === 1 ? 'stand is' : 'stands are'} let at ${hubId}. Wait for a lease to end before offering fewer`;
     const free = this.standCap(hub) - this.planesAt(hubId).length;
-    if (stands > free) return `Only ${free} ${free === 1 ? 'gate is' : 'gates are'} free of your own aircraft at ${hubId}`;
+    if (stands > free && stands > tenancyOf(hub).stands) return `Only ${free} ${free === 1 ? 'gate is' : 'gates are'} free of your own aircraft at ${hubId}`;
     return null;
   },
   setTenantStands(hubId, stands) {
@@ -184,6 +170,22 @@ export const tenantActions = {
         const full = this.planesAt(q.hub).length >= this.planeCap(this.hub(q.hub));
         this.emit('toast', { text: `${q.name}’s request for a stand at ${q.hub} expired${full ? ': your own aircraft fill every free gate, so it couldn’t be let' : ''}`, at: q.hub });
       }
+    }
+  },
+  // Called from endOfDay before the day's profit is taken. Credits the player now and leaves
+  // the amount on the rival route as `tenantDay`, which the rival ledger debits the next morning.
+  closeTenantDay() {
+    const s = this.state;
+    for (const lease of s.tenants?.leases || []) {
+      const rv = this.tenantRival(lease), rr = this.tenantRoute(lease), hub = this.hub(lease.hub);
+      if (!rr || !hub) continue;
+      const income = tenantIncome(hub, rr.type, routeEconomy(s, rv, rr));
+      s.money += income.total;
+      s.today.rev += income.total;
+      s.today.tenants = (s.today.tenants || 0) + income.total;
+      lease.yesterday = { rent: income.rent, landing: income.landing, shops: income.shops, total: income.total };
+      lease.earned = (lease.earned || 0) + income.total;
+      rr.tenantDay = (rr.tenantDay || 0) + income.total;
     }
   },
   // Start of each day: tidy up, then rivals flying into a hub with an open stand may ask for it.

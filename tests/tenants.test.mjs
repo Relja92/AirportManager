@@ -73,7 +73,10 @@ test('a lease is paid once a day from the rival to the player, using the rival r
   const free = structuredClone(s); free.tenants.leases = [];
   stepRivals(free, () => 0.5);
   const money = s.money, rev = s.today.rev;
+  game.closeTenantDay();
+  near(rr.tenantDay, expected.total);
   stepRivals(s, () => 0.5);
+  assert.equal(rr.tenantDay, undefined, 'the rival is debited once');
   near(s.money - money, expected.total);
   near(s.today.rev - rev, expected.total);
   near(s.today.tenants, expected.total);
@@ -231,6 +234,7 @@ test('a collapsed tenant pays nothing', () => {
   lease();
   rv.generation = 'another-airline';
   const money = s.money;
+  game.closeTenantDay();
   stepRivals(s, () => 0.5);
   assert.equal(s.money, money);
 });
@@ -257,13 +261,31 @@ test('removing a concourse counts let stands as used gates', () => {
   assert.match(game.projectQuote('LHR', 1, 'remove').why, /Move or sell 1 aircraft.*1 of its gates are let/);
 });
 
-test('playing through midnight credits the day’s airport income to the new day', () => {
+test('playing through midnight closes the day with its airport income, before the bankruptcy check', () => {
   const l = lease();
   s.minute = 1440 - 10;
   game.rand = () => 0.99;
+  // Cash that only the tenant's payment keeps above zero after the day's bills.
+  const income = tenantIncome(hub, 'heron', routeEconomy(s, rv, rv.routes[0])).total;
+  const bills = game.upkeepPerDay() + game.maintenancePerDay() + s.debt * 0.004;
+  s.money = bills - income / 2; s.negDays = 0;
+  const cash = rv.cash;
   game.tick(15);
   assert.equal(s.day, 1);
   assert.ok(l.yesterday.total > 0);
-  near(s.today.tenants, l.yesterday.total);
+  near(s.yesterday.tenants, l.yesterday.total);
+  assert.ok(s.yesterday.rev >= l.yesterday.total);
+  assert.equal(s.today.tenants, 0);
+  assert.ok(s.money > 0);
+  assert.equal(s.negDays, 0);
+  assert.ok(rv.cash < cash);
   assert.equal(s.tenants.leases.length, 1);
+});
+
+test('offered stands can be lowered one by one after own aircraft fill those gates', () => {
+  assert.equal(game.setTenantStands('LHR', 5), null);
+  while (game.planesAt('LHR').length < game.standCap(hub)) game.createPlane('kestrel', false, 'LHR');
+  assert.match(game.setTenantStands('LHR', 6), /free of your own aircraft/);
+  for (let n = 4; n >= 0; n--) assert.equal(game.setTenantStands('LHR', n), null);
+  assert.equal(hub.tenancy.stands, 0);
 });

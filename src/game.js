@@ -1539,6 +1539,7 @@ export const game = {
     const s = this.state;
     this.closeConnectionDay();
     this.closePartnershipDay();
+    this.closeTenantDay();
     const hubUpkeep = Object.fromEntries(s.hubs.map((h) => [h.id, this.hubUpkeep(h)]));
     const upkeep = Object.values(hubUpkeep).reduce((n, value) => n + value, 0);
     const maintenance = this.maintenancePerDay();
