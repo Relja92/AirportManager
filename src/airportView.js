@@ -84,14 +84,29 @@ export function createAirportView(canvas) {
     }
     tag(`TERMINAL ${L.terminal}`, termX, termY - 8);
 
-    // one stand per aircraft based here: the aircraft itself when it is on the ground, its destination when it is away
+    // one stand per aircraft based here: the aircraft itself when it is on the ground, its destination when it is away.
+    // Stands let to other airlines sit at the end of the apron, each with the tenant's aircraft in its own colours.
     const based = s.planes.filter((p) => p.hub === hubId);
+    const leases = game.tenantLeases(hubId), firstLet = stands - leases.length;
     for (let i = 0; i < stands; i++) {
       const gx = termX + 22 + (i % perRow) * 44;
       const gy = termY + 74 + Math.floor(i / perRow) * 52;
-      ctx.strokeStyle = 'rgba(255,180,84,.3)'; ctx.lineWidth = 1;
+      const lease = i >= firstLet ? leases[i - firstLet] : null;
+      const tenant = lease && game.tenantRival(lease);
+      const ink = tenant?.color || '#8296aa';
+      ctx.strokeStyle = lease ? ink : 'rgba(255,180,84,.3)'; ctx.lineWidth = 1;
+      ctx.globalAlpha = lease ? 0.55 : 1;
       ctx.beginPath(); ctx.moveTo(gx, gy - 20); ctx.lineTo(gx, gy + 16); ctx.stroke();
+      ctx.setLineDash(lease ? [3, 3] : []);
       ctx.strokeRect(gx - 16, gy - 20, 32, 40);
+      ctx.setLineDash([]); ctx.globalAlpha = 1;
+      if (lease) {
+        plane(gx, gy, -Math.PI / 2, 1.3 + AIRCRAFT[lease.type].cls * 0.22, ink, 0.9);
+        ctx.textAlign = 'center';
+        tag(`LET·${lease.from}`, gx, gy + 30, ink);
+        ctx.textAlign = 'left';
+        continue;
+      }
       const p = based[i];
       if (!p) continue;
       const here = ['home', 'idle', 'repair', 'conversion'].includes(p.phase);
