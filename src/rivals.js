@@ -558,6 +558,9 @@ function runRivalDay(s, rand) {
         result.profit+=result.rent-rent;result.cost+=rent-result.rent;result.rent=rent;
         rr.lease.billedUntil=Math.max(rr.lease.billedUntil,until);
       }
+      // Stand rent, landing fees and shop income the player was credited at the close of the day (closeTenantDay).
+      const tenancy=rr.tenantDay || 0;delete rr.tenantDay;
+      result.profit-=tenancy;result.cost+=tenancy;
       const partner=rr.partnerDay || {rev:0,cost:0,pax:0};
       rr.age++; Object.assign(rr, result,{profit:result.profit+partner.rev-partner.cost,revenue:result.revenue+partner.rev,cost:result.cost+partner.cost,pax:result.pax+partner.pax});
       delete rr.partnerDay;

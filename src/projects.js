@@ -73,7 +73,7 @@ export const projectActions={
       if(p.status!=='complete')why='Only completed projects can be removed.';cost=Math.round(total*.1);writeOff=p.paid*.5;
       const excessRoutes=this.routesAt(hubId).length-(this.routeCap(h)-(v.routes || 0)),excessPlanes=this.planesAt(hubId).length-(this.planeCap(h)-(v.gates || 0));
       if(v.routes && excessRoutes>0)why=`Close ${excessRoutes} route${excessRoutes===1?'':'s'} before removing this concourse.`;
-      if(v.gates && excessPlanes>0)why ||= `Move or sell ${excessPlanes} aircraft before removing this concourse.`;
+      if(v.gates && excessPlanes>0)why ||= `Move or sell ${excessPlanes} aircraft before removing this concourse.${this.letStands(hubId)?` ${this.letStands(hubId)} of its gates are let to other airlines until their leases end.`:''}`;
     }else why='Choose a project action.';
     if(this.state.money<cost && cost>0)why ||= 'Not enough cash for this payment. Work can wait without extra fees.';
     const now=modelOf(this),during=modelOf(this),after=modelOf(this);
