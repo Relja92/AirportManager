@@ -508,6 +508,25 @@ test('an evicted airline asks for no stand at that hub for 14 days', () => {
   assert.deepEqual(s.tenants.barred, []);
 });
 
+test('an evicted airline does not renew its other stand at that hub during the bar', () => {
+  hub.levels.gates = 5; hub.levels.terminal = 4;
+  game.setTenantStands('LHR', 3); game.setTenantAuto('LHR', true);
+  rv.hubs.push({ id: 'AMS', level: 4 });
+  rv.routes.push({ hub: 'AMS', dest: 'LHR', type: 'heron', price: 1, service: 'balanced', cabin: 0, age: 0, lossDays: 0 });
+  for (const rr of rv.routes) { rr.standWish = { days: 14 }; game.stepTenants(); }
+  assert.equal(s.tenants.leases.length, 2);
+  const [evicted, kept] = s.tenants.leases;
+  assert.equal(game.evictTenant(evicted.id), null);
+  // The kept lease comes up for renewal while the bar runs: no renewal is planned or filed.
+  s.day = kept.end - 1; planDay();
+  assert.equal(s.tenants.requests.length, 0);
+  assert.equal(kept.end, 14);
+  rv.routes.find((r) => r.hub === kept.from).standWish = { days: 30, renew: true };
+  game.stepTenants();
+  assert.equal(s.tenants.requests.length, 0);
+  assert.equal(kept.end, 14);
+});
+
 test('the bar is per hub and per airline', () => {
   const l = lease();
   game.evictTenant(l.id);

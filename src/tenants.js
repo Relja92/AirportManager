@@ -387,7 +387,7 @@ export const tenantActions = {
         delete rr.standWish;
         const hub = this.hub(rr.dest);
         if (!hub || tenantRequestFor(s, rv, rr)) continue;
-        if (!wish.renew && tenantBarred(s, rv, hub.id)) continue;
+        if (tenantBarred(s, rv, hub.id)) continue;
         const lease = tenantLeaseFor(s, rv, rr), renew = wish.renew && lease ? lease.id : null;
         if (!renew && (lease || standsOpen(s, hub.id) <= 0)) continue;
         const q = { id: s.tenants.nextId++, hub: hub.id, rivalId: rv.id, airlineKey: airlineKey(rv), name: rv.name, from: rr.hub, type: rr.type,

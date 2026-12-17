@@ -383,7 +383,7 @@ function reviewStandLeases(s, rv, news) {
     const lease = tenantLeaseFor(s, rv, rr);
     if (!lease || lease.end - s.day > TENANT_RENEW_NOTICE || rr.standReviewed === lease.end || rr.standWish || tenantRequestFor(s, rv, rr)) continue;
     rr.standReviewed = lease.end;
-    const term = rv.cash >= reserve(s, rv) ? standTerm(s, rv, rr, lease.end) : null;
+    const term = rv.cash >= reserve(s, rv) && !tenantBarred(s, rv, rr.dest) ? standTerm(s, rv, rr, lease.end) : null;
     if (term) askForStand(s, rv, rr, term, true);
     else commercialNote(s, rv, `Will give up its stand at ${rr.dest} when the lease ends; rent and fees outweigh what it gains on ${origin(rv, rr)}–${rr.dest}`, news, rr.dest);
   }
